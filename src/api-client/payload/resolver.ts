@@ -7,6 +7,8 @@ export interface ResolverContext {
   teams?: Array<{ id: number; name: string }>;
   experimentTags?: Array<{ id: number; tag: string }>;
   switchbackClusters?: Array<{ id: number; name: string }>;
+  /** Holdout refs from holdout_participation, resolved to experiment IDs. */
+  holdoutIds?: Map<string, number>;
   customSectionFields?: Array<{
     id: number;
     name?: string;

@@ -23,6 +23,13 @@ import {
   type SwitchbackInput,
 } from './switchback.js';
 import { parseCSV } from './parse-csv.js';
+import {
+  applyHoldoutFields,
+  applyHoldoutParticipation,
+  hasHoldoutInput,
+  parseHoldoutParticipation,
+  type HoldoutInput,
+} from './holdout.js';
 
 const CONFIG_PREVIEW_LENGTH = 100;
 
@@ -251,6 +258,65 @@ function applyTemplateSwitchback(
   });
 }
 
+// Body-section values arrive as strings; frontmatter values keep YAML types.
+function optionalNumber(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) throw new Error(`${name} must be a number, got "${value}"`);
+  return parsed;
+}
+
+function optionalBoolean(value: unknown, name: string): boolean | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'boolean') return value;
+  const text = String(value).trim().toLowerCase();
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  throw new Error(`${name} must be true or false, got "${value}"`);
+}
+
+function templateHoldoutInput(template: ExperimentTemplate): HoldoutInput {
+  const months = template.holdout_duration_months as unknown;
+  const runsUntilStopped =
+    months === null || ['none', 'null'].includes(String(months).trim().toLowerCase());
+  return {
+    holdoutType: template.holdout_type,
+    holdoutPercentage: optionalNumber(template.holdout_percentage, 'holdout_percentage'),
+    percentages: template.percentages,
+    durationMonths: runsUntilStopped ? null : optionalNumber(months, 'holdout_duration_months'),
+    restartAutomatically: optionalBoolean(
+      template.holdout_restart_automatically,
+      'holdout_restart_automatically'
+    ),
+    inclusion: template.holdout_inclusion,
+  };
+}
+
+/** Holdout participation refs (`<name or id>:<in|out>`) from a template. */
+export function templateHoldoutParticipation(template: ExperimentTemplate) {
+  const raw = template.holdout_participation;
+  const values = Array.isArray(raw) ? raw.map(String) : parseCSV(raw);
+  return parseHoldoutParticipation(values);
+}
+
+function applyTemplateHoldout(
+  payload: Record<string, unknown>,
+  template: ExperimentTemplate,
+  context: ResolverContext
+): void {
+  const input = templateHoldoutInput(template);
+  if (payload.type === 'holdout') {
+    applyHoldoutFields(payload, input, (template.variants ?? []).length > 0);
+  } else if (hasHoldoutInput(input)) {
+    throw new Error('holdout_* template fields only apply to type: holdout');
+  }
+  applyHoldoutParticipation(
+    payload,
+    templateHoldoutParticipation(template),
+    context.holdoutIds ?? new Map()
+  );
+}
+
 const KNOWN_TEMPLATE_KEYS = new Set([
   'name',
   'display_name',
@@ -294,6 +360,12 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'switchback_burn_out',
   'switchback_carryover',
   'switchback_estimand',
+  'holdout_type',
+  'holdout_percentage',
+  'holdout_duration_months',
+  'holdout_restart_automatically',
+  'holdout_inclusion',
+  'holdout_participation',
 ]);
 
 export interface BuildPayloadResult {
@@ -411,6 +483,7 @@ export async function buildExperimentPayload(
   }
 
   applyTemplateSwitchback(payload, template, context);
+  applyTemplateHoldout(payload, template, context);
 
   let ownerId: number | undefined;
   if (template.owners && template.owners.length > 0 && context.users) {

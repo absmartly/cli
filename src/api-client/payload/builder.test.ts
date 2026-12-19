@@ -444,6 +444,66 @@ describe('buildExperimentPayload', () => {
     });
   });
 
+  describe('holdout', () => {
+    it('builds a holdout from template keys with values as body-section strings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(
+        {
+          name: 'ho',
+          type: 'holdout',
+          unit_type: 'user_id',
+          percentages: '50/50',
+          variants: [],
+          holdout_type: 'all_full_on',
+          holdout_percentage: '3' as unknown as number,
+          holdout_duration_months: '12' as unknown as number,
+          holdout_restart_automatically: 'true' as unknown as boolean,
+          holdout_inclusion: 'opt_in',
+        },
+        baseContext
+      );
+      expect(warnings).toEqual([]);
+      expect(payload).toMatchObject({
+        type: 'holdout',
+        percentages: '3/3/94',
+        nr_variants: 3,
+        holdout_type: 'all_full_on',
+        holdout_duration_months: 12,
+        holdout_restart_automatically: true,
+        holdout_inclusion: 'opt_in',
+        unit_type: { unit_type_id: 1 },
+      });
+      expect(payload).not.toHaveProperty('analysis_type');
+    });
+
+    it('reads holdout_duration_months none as run until stopped', async () => {
+      const { payload } = await buildExperimentPayload(
+        {
+          name: 'ho',
+          type: 'holdout',
+          holdout_type: 'full',
+          holdout_percentage: 5,
+          holdout_duration_months: 'none' as unknown as number,
+        },
+        baseContext
+      );
+      expect(payload.holdout_duration_months).toBeNull();
+    });
+
+    it('rejects holdout keys on a non-holdout experiment', async () => {
+      await expect(
+        buildExperimentPayload({ name: 'exp', holdout_type: 'full' }, baseContext)
+      ).rejects.toThrow(/only apply to type: holdout/);
+    });
+
+    it('writes resolved holdout participation on a test', async () => {
+      const { payload } = await buildExperimentPayload(
+        { name: 'exp', holdout_participation: ['Global:out'] },
+        { ...baseContext, holdoutIds: new Map([['Global', 30]]) }
+      );
+      expect(payload.holdout_participation).toEqual([{ holdout_experiment_id: 30, mode: 'out' }]);
+    });
+  });
+
   it('should include minimum_detectable_effect when set', async () => {
     const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5.0' };
     const { payload } = await buildExperimentPayload(template, baseContext);

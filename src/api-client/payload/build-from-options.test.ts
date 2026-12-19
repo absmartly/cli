@@ -140,4 +140,43 @@ describe('buildPayloadFromOptions', () => {
       buildPayloadFromOptions({ name: 'x', type: 'test', switchback: { period: '6h' } })
     ).rejects.toThrow(/--randomization-type switchback/);
   });
+
+  it('builds a holdout from options', async () => {
+    const data = await buildPayloadFromOptions({
+      name: 'ho',
+      type: 'holdout',
+      holdout: { holdoutType: 'full', holdoutPercentage: 4, durationMonths: 3 },
+    });
+    expect(data).toMatchObject({
+      type: 'holdout',
+      percentages: '4/96',
+      nr_variants: 2,
+      holdout_type: 'full',
+      holdout_duration_months: 3,
+      holdout_restart_automatically: false,
+      holdout_inclusion: 'opt_out',
+    });
+    expect(data).not.toHaveProperty('analysis_type');
+  });
+
+  it('rejects holdout options on a regular experiment', async () => {
+    await expect(
+      buildPayloadFromOptions({ name: 'x', type: 'test', holdout: { holdoutType: 'full' } })
+    ).rejects.toThrow(/--type holdout/);
+  });
+
+  it('resolves --holdout-participation with the client', async () => {
+    const client = {
+      resolveExperimentId: async (ref: string) => (ref === 'Global' ? 30 : Number(ref)),
+      listCustomSectionFields: async () => [],
+    };
+    const data = await buildPayloadFromOptions(
+      { name: 'x', type: 'test', holdoutParticipation: ['Global:out', '12:in'] },
+      client as never
+    );
+    expect(data.holdout_participation).toEqual([
+      { holdout_experiment_id: 30, mode: 'out' },
+      { holdout_experiment_id: 12, mode: 'in' },
+    ]);
+  });
 });

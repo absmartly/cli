@@ -58,6 +58,12 @@ export interface ExperimentTemplate {
   switchback_burn_out?: string;
   switchback_carryover?: string;
   switchback_estimand?: string;
+  holdout_type?: string;
+  holdout_percentage?: number;
+  holdout_duration_months?: number | null;
+  holdout_restart_automatically?: boolean;
+  holdout_inclusion?: string;
+  holdout_participation?: string[] | string;
   note?: string;
 }
 

@@ -25,6 +25,7 @@ function stubClient() {
     ),
     listTeams: vi.fn().mockResolvedValue([]),
     listExperimentTags: vi.fn().mockResolvedValue([]),
+    resolveExperimentId: vi.fn(async (ref: string) => (ref === 'Global' ? 30 : Number(ref))),
     listSwitchbackClusters: vi.fn().mockResolvedValue([{ id: 7, name: 'Store' }]),
   };
   return client;
@@ -125,5 +126,20 @@ switchback_burn_in: 30m
 `);
     expect(sb.client.listSwitchbackClusters).toHaveBeenCalledTimes(1);
     expect(sb.payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
+  });
+
+  it('resolves holdout participation refs with the client', async () => {
+    const { payload, client } = await build(`---
+name: exp
+holdout_participation:
+  - Global:out
+  - "12:in"
+---
+`);
+    expect(client.resolveExperimentId.mock.calls.map(([r]) => r)).toEqual(['Global', '12']);
+    expect(payload.holdout_participation).toEqual([
+      { holdout_experiment_id: 30, mode: 'out' },
+      { holdout_experiment_id: 12, mode: 'in' },
+    ]);
   });
 });

@@ -456,6 +456,34 @@ config: ${longConfig}
     });
   });
 
+  it('builds a holdout from --type holdout and the holdout flags', async () => {
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'ho',
+      '--type',
+      'holdout',
+      '--holdout-type',
+      'full',
+      '--holdout-percentage',
+      '5',
+      '--holdout-duration-months',
+      '6',
+      '--holdout-restart-automatically',
+      '--holdout-inclusion',
+      'opt_in',
+    ]);
+    expect(mockClient.createExperiment.mock.calls[0][0]).toMatchObject({
+      type: 'holdout',
+      percentages: '5/95',
+      holdout_type: 'full',
+      holdout_duration_months: 6,
+      holdout_restart_automatically: true,
+      holdout_inclusion: 'opt_in',
+    });
+  });
+
   it('should error when --name is missing without --from-file', async () => {
     try {
       await createCommand.parseAsync(['node', 'test']);

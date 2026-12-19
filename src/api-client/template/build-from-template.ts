@@ -1,6 +1,10 @@
 import type { ExperimentTemplate } from './parser.js';
 import type { APIClient } from '../api-client.js';
-import { buildExperimentPayload, type BuildPayloadResult } from '../payload/builder.js';
+import {
+  buildExperimentPayload,
+  templateHoldoutParticipation,
+  type BuildPayloadResult,
+} from '../payload/builder.js';
 import { resolveBySearch } from '../payload/search-resolver.js';
 
 // Template content can be untrusted (the /mcp endpoint), and every distinct
@@ -20,6 +24,15 @@ export async function buildPayloadFromTemplate(
   ].filter(Boolean) as string[];
 
   const ownerRefs = template.owners ?? [];
+
+  const holdoutRefs = templateHoldoutParticipation(template).map((entry) => entry.holdout);
+  if (holdoutRefs.length > MAX_TEMPLATE_SEARCHES) {
+    throw new Error(`Template lists more than ${MAX_TEMPLATE_SEARCHES} holdouts`);
+  }
+  const holdoutIds = new Map<string, number>();
+  for (const ref of new Set(holdoutRefs)) {
+    holdoutIds.set(ref, await client.resolveExperimentId(ref));
+  }
 
   const [
     applications,
@@ -65,6 +78,7 @@ export async function buildPayloadFromTemplate(
       teams,
       experimentTags,
       switchbackClusters,
+      holdoutIds,
     },
     defaultType
   );

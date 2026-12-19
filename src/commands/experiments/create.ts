@@ -105,7 +105,31 @@ export const createCommand = new Command('create')
   .option('--switchback-burn-in <duration>', 'burn-in at the start of each period (e.g. 30m)')
   .option('--switchback-burn-out <duration>', 'burn-out at the end of each period (default 0m)')
   .option('--switchback-carryover <duration>', 'assumed carryover duration (default: the burn-in)')
-  .option('--switchback-estimand <estimand>', 'estimand (event_weighted, period_weighted)');
+  .option('--switchback-estimand <estimand>', 'estimand (event_weighted, period_weighted)')
+  .option(
+    '--type <type>',
+    'experiment type (test, feature, holdout; default from the command alias)'
+  )
+  .option('--holdout-type <type>', 'holdout type (full, all_full_on)')
+  .option(
+    '--holdout-percentage <pct>',
+    'held-out percentage per held-out arm (1-10); derives --percentages',
+    parseInteger('--holdout-percentage')
+  )
+  .option(
+    '--holdout-duration-months <months>',
+    'holdout duration in months (3, 6, 12); omit to run until stopped',
+    parseInteger('--holdout-duration-months')
+  )
+  .option(
+    '--holdout-restart-automatically',
+    'restart the holdout when its duration ends (needs --holdout-duration-months)'
+  )
+  .option('--holdout-inclusion <mode>', 'how experiments join the holdout (opt_out, opt_in)')
+  .option(
+    '--holdout-participation <holdout:mode...>',
+    'opt this experiment in or out of a holdout (holdout name or ID, then :in or :out)'
+  );
 
 registerCustomFieldOptions(createCommand, getDefaultType());
 
@@ -117,21 +141,22 @@ createCommand.action(
     const client = await getAPIClientFromOptions(globalOptions);
 
     let data: Record<string, unknown>;
+    const defaultType: string = options.type ?? getDefaultType();
 
     if (options.interactive) {
       const base = options.fromFile
         ? parseExperimentFile(options.fromFile)
-        : { type: getDefaultType(), percentages: '50/50', variants: [], custom_fields: {} };
-      const edited = await runInteractiveEditor(client, base, getDefaultType());
+        : { type: defaultType, percentages: '50/50', variants: [], custom_fields: {} };
+      const edited = await runInteractiveEditor(client, base, defaultType);
       if (!edited) return;
-      const result = await buildPayloadFromTemplate(client, edited, getDefaultType());
+      const result = await buildPayloadFromTemplate(client, edited, defaultType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`Warning: ${warning}`));
       }
       data = result.payload;
     } else if (options.fromFile) {
       const template = parseExperimentFile(options.fromFile);
-      const result = await buildPayloadFromTemplate(client, template, getDefaultType());
+      const result = await buildPayloadFromTemplate(client, template, defaultType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`⚠ ${warning}`));
       }
@@ -147,7 +172,7 @@ createCommand.action(
       data = await buildCreatePayloadFromOptions(client, {
         name: options.name,
         displayName: options.displayName,
-        defaultType: getDefaultType(),
+        defaultType,
         state: options.state,
         variants: options.variants,
         variantConfig: options.variantConfig,
@@ -189,9 +214,17 @@ createCommand.action(
           carryover: options.switchbackCarryover,
           estimand: options.switchbackEstimand,
         },
+        holdout: {
+          holdoutType: options.holdoutType,
+          holdoutPercentage: options.holdoutPercentage,
+          durationMonths: options.holdoutDurationMonths,
+          restartAutomatically: options.holdoutRestartAutomatically,
+          inclusion: options.holdoutInclusion,
+        },
+        holdoutParticipation: options.holdoutParticipation,
         customFields: extractCustomFieldValues(
           options,
-          getDefaultType(),
+          defaultType,
           globalOptions.profile as string
         ),
       });

@@ -19,6 +19,13 @@ import {
   isSwitchback,
   type SwitchbackInput,
 } from './switchback.js';
+import {
+  applyHoldoutFields,
+  applyHoldoutParticipation,
+  hasHoldoutInput,
+  parseHoldoutParticipation,
+  type HoldoutInput,
+} from './holdout.js';
 
 export interface CreateFromOptionsInput {
   name: string;
@@ -56,6 +63,8 @@ export interface CreateFromOptionsInput {
   fullySequentialMaxDurationInterval?: string;
   randomizationType?: string;
   switchback?: SwitchbackInput;
+  holdout?: HoldoutInput;
+  holdoutParticipation?: string[];
   customFields?: Record<string, string>;
 }
 
@@ -69,6 +78,9 @@ export async function buildPayloadFromOptions(
     hasSwitchbackInput(input.switchback)
   ) {
     throw new Error('Switchback options need --randomization-type switchback');
+  }
+  if (input.type !== 'holdout' && input.holdout && hasHoldoutInput(input.holdout)) {
+    throw new Error('Holdout options need --type holdout');
   }
   if (isSwitchback(input.randomizationType) && !client) {
     throw new Error('Switchback experiments need an API client to resolve the cluster');
@@ -141,6 +153,14 @@ export async function buildPayloadFromOptions(
     data.owners = input.ownerIds.map((id) => ({ user_id: id }));
   }
 
+  if (input.type === 'holdout') {
+    applyHoldoutFields(
+      data,
+      { ...input.holdout, percentages: input.holdout?.percentages ?? input.percentages },
+      Boolean(input.variants)
+    );
+  }
+
   if (client) {
     if (input.secondaryMetrics || input.guardrailMetrics || input.exploratoryMetrics) {
       const allNames = [
@@ -179,6 +199,15 @@ export async function buildPayloadFromOptions(
         }
       );
     }
+
+    const participation = parseHoldoutParticipation(input.holdoutParticipation ?? []);
+    const holdoutIds = new Map<string, number>();
+    for (const { holdout } of participation) {
+      if (!holdoutIds.has(holdout)) {
+        holdoutIds.set(holdout, await client.resolveExperimentId(holdout));
+      }
+    }
+    applyHoldoutParticipation(data, participation, holdoutIds);
 
     const customFields = await client.listCustomSectionFields();
     const expType = (input.type || 'test') as string;
