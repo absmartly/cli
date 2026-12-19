@@ -16,8 +16,8 @@ import { buildCreatePayloadFromOptions, createExperiment } from '../../core/expe
 
 function parseInteger(flag: string): (value: string) => number {
   return (value: string) => {
-    const parsed = parseInt(value, 10);
-    if (Number.isNaN(parsed)) {
+    const parsed = Number(value.trim());
+    if (!/^-?\d+$/.test(value.trim()) || !Number.isSafeInteger(parsed)) {
       throw new Error(`Invalid integer for ${flag}: "${value}"`);
     }
     return parsed;

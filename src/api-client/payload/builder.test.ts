@@ -392,7 +392,6 @@ describe('buildExperimentPayload', () => {
     };
     const sbTemplate: ExperimentTemplate = {
       name: 'sb',
-      unit_type: 'user_id',
       application: 'web',
       guardrail_metrics: ['clicks'],
       randomization_type: 'switchback',
@@ -435,6 +434,19 @@ describe('buildExperimentPayload', () => {
         sbContext
       );
       expect(payload.switchback_cluster_values).toEqual(['s-01', 's-02']);
+    });
+
+    it('ignores an explicit unit type and audience with warnings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(
+        { ...sbTemplate, unit_type: 'no_such_unit', audience: '{"filter":[{"and":[]}]}' },
+        sbContext
+      );
+      expect(payload).not.toHaveProperty('unit_type');
+      expect(payload).not.toHaveProperty('audience');
+      expect(warnings).toEqual([
+        'unit_type is ignored for switchback experiments; the unit type comes from the switchback cluster',
+        'audience is ignored for switchback experiments',
+      ]);
     });
 
     it('rejects switchback keys on a unit-randomized experiment', async () => {

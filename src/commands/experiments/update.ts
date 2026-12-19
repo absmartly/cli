@@ -11,6 +11,7 @@ import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { readTemplateFile } from '../../lib/template/parser.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
+import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 import { parseExperimentIdOrName } from './resolve-id.js';
 import { getDefaultType } from './default-type.js';
 import { registerCustomFieldOptions, extractCustomFieldValues } from './custom-field-options.js';
@@ -117,9 +118,7 @@ updateCommand.action(
       if (!edited) return;
       const resolved = await buildPayloadFromTemplate(client, edited, getDefaultType());
       for (const warning of resolved.warnings) console.log(chalk.yellow(`⚠ ${warning}`));
-      for (const [key, value] of Object.entries(resolved.payload)) {
-        changes[key] = value;
-      }
+      Object.assign(changes, withAnalysisReset(resolved.payload));
     }
 
     const note = await resolveNote(options, 'update', getDefaultType(), globalOptions.profile);

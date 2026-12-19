@@ -471,7 +471,14 @@ export async function buildExperimentPayload(
     payload.applications = [{ application_id: app.id, application_version: '0' }];
   }
 
-  if (template.unit_type) {
+  // A switchback's unit type comes from its cluster and it has no audience;
+  // the backend rejects both, so they are neither resolved nor sent.
+  const switchback = isSwitchback(template.randomization_type);
+  if (switchback && template.unit_type) {
+    warnings.push(
+      'unit_type is ignored for switchback experiments; the unit type comes from the switchback cluster'
+    );
+  } else if (template.unit_type) {
     const unitType = resolveByName(context.unitTypes, template.unit_type, 'Unit type');
     payload.unit_type = { unit_type_id: unitType.id };
   }
@@ -580,7 +587,9 @@ export async function buildExperimentPayload(
     if (resolvedTags.length > 0) payload.experiment_tags = resolvedTags;
   }
 
-  if (template.audience) {
+  if (switchback && template.audience) {
+    warnings.push('audience is ignored for switchback experiments');
+  } else if (template.audience) {
     try {
       payload.audience = JSON.stringify(JSON.parse(template.audience));
     } catch {

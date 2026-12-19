@@ -106,6 +106,22 @@ describe('update', () => {
       expect(changes.minimum_detectable_effect).toBeNull();
     });
 
+    it('nulls stored GST fields when a template switches to fully_sequential', async () => {
+      const { buildPayloadFromTemplate } =
+        await import('../../api-client/template/build-from-template.js');
+      vi.mocked(buildPayloadFromTemplate).mockResolvedValueOnce({
+        payload: { analysis_type: 'fully_sequential' },
+        warnings: [],
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        templateContent: '---\nname: x\n---\n',
+      });
+      expect(changes.analysis_type).toBe('fully_sequential');
+      expect(changes.group_sequential_max_duration_interval).toBeNull();
+      expect(changes.minimum_detectable_effect).toBeNull();
+    });
+
     it('maps percentages to slash-separated format', async () => {
       const { changes } = await buildUpdateChanges(mockClient as any, {
         ...baseParams,

@@ -484,6 +484,17 @@ config: ${longConfig}
     });
   });
 
+  it.each([
+    ['--holdout-percentage', '5.9'],
+    ['--holdout-duration-months', '6junk'],
+    ['--percentage-of-traffic', '50%'],
+  ])('rejects a non-integer %s value instead of truncating it', async (flag, value) => {
+    await expect(
+      createCommand.parseAsync(['node', 'test', '--name', 'ho', flag, value])
+    ).rejects.toThrow(`Invalid integer for ${flag}: "${value}"`);
+    expect(mockClient.createExperiment).not.toHaveBeenCalled();
+  });
+
   it('should error when --name is missing without --from-file', async () => {
     try {
       await createCommand.parseAsync(['node', 'test']);

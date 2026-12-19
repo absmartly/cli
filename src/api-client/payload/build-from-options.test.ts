@@ -179,4 +179,17 @@ describe('buildPayloadFromOptions', () => {
       { holdout_experiment_id: 12, mode: 'in' },
     ]);
   });
+
+  it('keeps --variant-config for holdout arms when --variants is omitted', async () => {
+    const data = await buildPayloadFromOptions({
+      name: 'ho',
+      type: 'holdout',
+      variantConfig: ['{"a":0}', '{"a":1}'],
+      holdout: { holdoutType: 'full', holdoutPercentage: 5 },
+    });
+    expect(data.variants).toEqual([
+      { name: 'held_out', variant: 0, config: '{"a":0}' },
+      { name: 'normal', variant: 1, config: '{"a":1}' },
+    ]);
+  });
 });

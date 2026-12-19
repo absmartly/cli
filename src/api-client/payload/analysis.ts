@@ -140,3 +140,22 @@ export function analysisTypeResetFields(analysisType: string): Record<string, nu
   }
   return reset;
 }
+
+/**
+ * Prepares a template-built payload for merging over a stored experiment:
+ * fields the payload's analysis type forbids, and that the payload therefore
+ * omits, are nulled so the stored values do not survive the merge.
+ */
+export function withAnalysisReset(payload: Record<string, unknown>): Record<string, unknown> {
+  const analysisType = payload.analysis_type;
+  if (typeof analysisType !== 'string') return payload;
+  const reset: Record<string, unknown> = analysisTypeResetFields(analysisType);
+  if (
+    analysisType === 'group_sequential' &&
+    payload.minimum_detectable_effect != null &&
+    payload.group_sequential_max_duration_interval === undefined
+  ) {
+    reset.group_sequential_max_duration_interval = null;
+  }
+  return { ...reset, ...payload };
+}

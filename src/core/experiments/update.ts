@@ -8,7 +8,7 @@ import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
-import { analysisTypeResetFields } from '../../api-client/payload/analysis.js';
+import { analysisTypeResetFields, withAnalysisReset } from '../../api-client/payload/analysis.js';
 
 export interface UpdateExperimentParams {
   experimentId: ExperimentId;
@@ -154,9 +154,7 @@ export async function buildUpdateChanges(
     const template = parseExperimentMarkdown(params.templateContent);
     const resolved = await buildPayloadFromTemplate(client, template, params.defaultType);
     warnings.push(...resolved.warnings);
-    for (const [key, value] of Object.entries(resolved.payload)) {
-      changes[key] = value;
-    }
+    Object.assign(changes, withAnalysisReset(resolved.payload));
   }
 
   return { changes, warnings };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyAnalysisFields, analysisTypeResetFields } from './analysis.js';
+import { applyAnalysisFields, analysisTypeResetFields, withAnalysisReset } from './analysis.js';
 
 describe('applyAnalysisFields', () => {
   it('defaults to group_sequential with 6w max duration when no MDE', () => {
@@ -113,5 +113,38 @@ describe('analysisTypeResetFields', () => {
     expect(analysisTypeResetFields('group_sequential')).toEqual({
       fully_sequential_max_duration_interval: null,
     });
+  });
+});
+
+describe('withAnalysisReset', () => {
+  it('nulls the stored fields a template payload omits for its analysis type', () => {
+    expect(
+      withAnalysisReset({
+        analysis_type: 'fully_sequential',
+        fully_sequential_max_duration_interval: '8w',
+      })
+    ).toEqual({
+      group_sequential_futility_type: null,
+      group_sequential_analysis_count: null,
+      group_sequential_min_analysis_interval: null,
+      group_sequential_first_analysis_interval: null,
+      group_sequential_max_duration_interval: null,
+      minimum_detectable_effect: null,
+      analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    });
+  });
+
+  it('clears a stored GST max duration when the payload sets an MDE', () => {
+    expect(
+      withAnalysisReset({ analysis_type: 'group_sequential', minimum_detectable_effect: '5' })
+    ).toMatchObject({
+      group_sequential_max_duration_interval: null,
+      minimum_detectable_effect: '5',
+    });
+  });
+
+  it('leaves payloads without an analysis type unchanged', () => {
+    expect(withAnalysisReset({ name: 'x' })).toEqual({ name: 'x' });
   });
 });

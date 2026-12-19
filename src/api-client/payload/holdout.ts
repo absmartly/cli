@@ -134,7 +134,14 @@ export function applyHoldoutFields(
       );
     }
   } else {
-    payload.variants = armNames.map((name, variant) => ({ name, variant, config: '{}' }));
+    // Only the default names are replaced; configs given for the arms by
+    // index (e.g. --variant-config without --variants) are kept.
+    const existing = (payload.variants ?? []) as Array<{ config?: string }>;
+    payload.variants = armNames.map((name, variant) => ({
+      name,
+      variant,
+      config: existing[variant]?.config ?? '{}',
+    }));
   }
   payload.nr_variants = arms;
 
