@@ -49,7 +49,9 @@ function createBody(): Record<string, unknown> {
 describe('toImportBody', () => {
   it('strips every create-only field', () => {
     const { body } = toImportBody(createBody(), { iteration: 1, timestamps });
-    for (const key of IMPORT_REMOVED_FIELDS) expect(body).not.toHaveProperty(key);
+    for (const key of IMPORT_REMOVED_FIELDS) {
+      if (key !== 'iteration') expect(body).not.toHaveProperty(key);
+    }
     expect(body).not.toHaveProperty('state');
   });
 

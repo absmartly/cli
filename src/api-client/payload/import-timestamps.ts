@@ -1,5 +1,5 @@
 import { readFileSync } from 'fs';
-import type { TimelineAction, TimelineEntry } from '../template/timeline.js';
+import type { TimelineEntry } from '../template/timeline.js';
 
 export interface ImportStamp {
   user_id: number;
@@ -24,13 +24,8 @@ export interface ImportTimestamps {
   comment?: ImportComment[];
 }
 
-type LifecycleAction = Exclude<TimelineAction, 'comment'>;
-
 export const MAX_IMPORT_COMMENTS = 100;
 export const DEFAULT_STOP_REASON = 'operational_decision';
-// Kept below the endpoint's "not in the future" check to absorb clock skew
-// between this machine and the API.
-const FUTURE_MARGIN_MS = 2 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 export interface BuildImportTimestampsOptions {
@@ -56,7 +51,7 @@ export function buildImportTimestamps(
 ): { timestamps: ImportTimestamps; warnings: string[] } {
   if (entries.length === 0) throw new Error('Timeline has no entries');
   const warnings: string[] = [];
-  const latestMs = opts.now.getTime() - FUTURE_MARGIN_MS;
+  const latestMs = opts.now.getTime();
   const userOf = (entry: TimelineEntry) =>
     entry.user ? opts.resolveUser(entry.user) : opts.defaultUserId;
   const stamp = (entry: TimelineEntry, ms: number): ImportStamp => ({
@@ -65,7 +60,7 @@ export function buildImportTimestamps(
     ...(entry.note ? { note: entry.note } : {}),
   });
 
-  const lifecycle: Partial<Record<LifecycleAction, ImportStamp>> = {};
+  const lifecycle: Partial<Omit<ImportTimestamps, 'comment'>> = {};
   for (const entry of entries) {
     if (entry.action === 'comment') continue;
     if (lifecycle[entry.action]) {
@@ -94,7 +89,10 @@ export function buildImportTimestamps(
   }
 
   if (!lifecycle.create) {
-    const earliest = Math.min(...entries.map((e) => Date.parse(e.time)), latestMs);
+    const earliest = entries.reduce(
+      (min, entry) => Math.min(min, Date.parse(entry.time)),
+      Infinity
+    );
     const at = new Date(earliest - ONE_HOUR_MS).toISOString();
     lifecycle.create = { user_id: opts.defaultUserId, at };
     warnings.push(`Timeline has no create entry; using ${at}, one hour before the earliest entry`);
@@ -120,7 +118,7 @@ export function buildImportTimestamps(
   const rootById = new Map<string, string>();
   for (const entry of commentEntries) {
     const written = Date.parse(entry.time);
-    let ms = Math.min(Math.max(written, createdMs), latestMs);
+    let ms = Math.max(createdMs, Math.min(written, latestMs));
     if (ms !== written) {
       warnings.push(
         `Timeline comment at ${entry.time} moved to ${new Date(ms).toISOString()} to stay between create and now`
@@ -144,6 +142,8 @@ export function buildImportTimestamps(
       }
     }
     if (entry.id) {
+      if (indexById.has(entry.id) || rootById.has(entry.id))
+        throw new Error(`Duplicate timeline comment id "${entry.id}"`);
       if (rootId === undefined) indexById.set(entry.id, comments.length);
       else rootById.set(entry.id, rootId);
     }

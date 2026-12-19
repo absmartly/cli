@@ -189,15 +189,10 @@ export async function buildPayloadFromOptions(
     }
 
     if (isSwitchback(input.randomizationType)) {
-      applySwitchbackFields(
-        data,
-        input.switchback ?? {},
-        await client.listSwitchbackClusters({ items: 1000 }),
-        {
-          explicitAnalysisType: input.analysisType,
-          explicitSecondaryAnalysisType: input.secondaryMetricAnalysisType,
-        }
-      );
+      applySwitchbackFields(data, input.switchback ?? {}, await client.listSwitchbackClusters(), {
+        explicitAnalysisType: input.analysisType,
+        explicitSecondaryAnalysisType: input.secondaryMetricAnalysisType,
+      });
     }
 
     const participation = parseHoldoutParticipation(input.holdoutParticipation ?? []);

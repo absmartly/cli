@@ -158,7 +158,7 @@ describe('buildImportTimestamps', () => {
     ]);
   });
 
-  it('clamps future comments to two minutes before now (clock skew margin)', () => {
+  it('clamps future comments to now', () => {
     const { timestamps } = buildImportTimestamps(
       [
         { action: 'create', time: '2024-03-01T09:00:00Z' },
@@ -166,7 +166,7 @@ describe('buildImportTimestamps', () => {
       ],
       opts
     );
-    expect(timestamps.comment![0]!.at).toBe('2024-05-31T23:58:00.000Z');
+    expect(timestamps.comment![0]!.at).toBe('2024-06-01T00:00:00.000Z');
   });
 
   it('skips blank comments with a warning', () => {

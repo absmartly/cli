@@ -736,12 +736,21 @@ export class APIClient {
     return this.validateEntityResponse<Goal>(response, 'goal', 'getGoal');
   }
 
-  async createGoal(data: Partial<Goal>): Promise<Goal> {
+  async createGoal(
+    data: Partial<Goal> & {
+      switchback_clusters?: Array<{ switchback_cluster_id: number; property_path: string }>;
+    }
+  ): Promise<Goal> {
     const response = await this.request('POST', '/goals', { data });
     return this.validateEntityResponse<Goal>(response, 'goal', 'createGoal');
   }
 
-  async updateGoal(id: GoalId, data: Partial<Goal>): Promise<Goal> {
+  async updateGoal(
+    id: GoalId,
+    data: Partial<Goal> & {
+      switchback_clusters?: Array<{ switchback_cluster_id: number; property_path: string }>;
+    }
+  ): Promise<Goal> {
     const response = await this.request('PUT', `/goals/${id}`, { data: { data } });
     return this.validateEntityResponse<Goal>(response, 'goal', 'updateGoal');
   }
@@ -1944,13 +1953,29 @@ export class APIClient {
   }
 
   async listSwitchbackClusters(
-    options: { items?: number; page?: number; search?: string; archived?: boolean } = {}
+    options: {
+      items?: number;
+      page?: number;
+      search?: string;
+      archived?: boolean;
+      ids?: string;
+      sort?: string;
+      asc?: boolean;
+      desc?: boolean;
+    } = {}
   ): Promise<SwitchbackCluster[]> {
-    const params: Record<string, string> = { items: String(options.items ?? 100) };
-    if (options.page !== undefined) params.page = String(options.page);
-    if (options.search) params.search = options.search;
-    if (options.archived) params.archived = 'true';
-    const response = await this.request('GET', '/switchback_clusters', { params });
+    const { items, page, search, archived, ids, sort, asc, desc } = options;
+    const response = await this.request('GET', '/switchback_clusters', {
+      params: {
+        items,
+        page,
+        search,
+        ids,
+        sort,
+        sort_asc: asc ? 'true' : desc ? 'false' : undefined,
+        include_archived: archived ? 'true' : undefined,
+      },
+    });
     return this.validateListResponse<SwitchbackCluster>(
       response,
       'switchback_clusters',

@@ -13,7 +13,7 @@ export const generateTemplateCommand = new Command('generate-template')
   .aliases(['gen-template', 'template'])
   .description('Generate a sample experiment markdown template')
   .option('--name <name>', 'experiment name for the template', 'My Experiment')
-  .option('--type <type>', 'experiment type (test or feature)')
+  .option('--type <type>', 'experiment type (test, feature or holdout)')
   .option('-o, --output <path>', 'output file path (defaults to stdout)')
   .action(
     withErrorHandling(async (options) => {

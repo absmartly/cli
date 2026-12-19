@@ -807,3 +807,67 @@ screenshot: ${dataUri}
     });
   });
 });
+
+describe('new experiment designs', () => {
+  it.each([
+    [
+      {
+        analysis_type: 'fully_sequential',
+        secondary_metric_analysis_type: 'fully_sequential',
+        fully_sequential_max_duration_interval: '8w',
+      },
+      {
+        analysis_type: 'fully_sequential',
+        secondary_metric_analysis_type: 'fully_sequential',
+        fully_sequential_max_duration_interval: '8w',
+      },
+    ],
+    [
+      {
+        randomization_type: 'switchback',
+        switchback_cluster_id: 7,
+        switchback_cluster_values: ['001', 'null'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+      },
+      {
+        randomization_type: 'switchback',
+        switchback_cluster: { switchback_cluster_id: 7 },
+        switchback_cluster_values: ['001', 'null'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+      },
+    ],
+    [
+      {
+        type: 'holdout',
+        holdout_type: 'full',
+        holdout_duration_months: null,
+        holdout_restart_automatically: false,
+        holdout_inclusion: 'opt_in',
+        percentages: '5/95',
+      },
+      {
+        type: 'holdout',
+        holdout_type: 'full',
+        holdout_duration_months: null,
+        holdout_restart_automatically: false,
+        holdout_inclusion: 'opt_in',
+        percentages: '5/95',
+      },
+    ],
+  ])('round-trips %j', async (fields, expected) => {
+    const markdown = await experimentToMarkdown({ id: 1, name: 'design', ...fields } as Experiment);
+    const { payload, warnings } = await buildExperimentPayload(parseExperimentMarkdown(markdown), {
+      applications: [],
+      unitTypes: [],
+      goals: [],
+      metrics: [],
+      switchbackClusters: [{ id: 7, name: 'Store' }],
+    });
+    expect(payload).toMatchObject(expected);
+    expect(warnings).toEqual([]);
+  });
+});

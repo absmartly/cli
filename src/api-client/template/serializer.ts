@@ -1,3 +1,4 @@
+import { GROUP_SEQUENTIAL_FIELDS } from '../payload/analysis.js';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { Experiment, Variant } from '../types.js';
@@ -51,6 +52,10 @@ export async function experimentToMarkdown(
 ): Promise<string> {
   const exp = experiment as Record<string, unknown>;
   const parts: string[] = [];
+  const switchback = exp.randomization_type === 'switchback';
+  const scalar = (key: string, value: unknown) => {
+    if (value != null) parts.push(`${key}: ${escapeYamlScalar(value)}\n`);
+  };
 
   parts.push('---\n');
   parts.push(`name: ${escapeYamlScalar(experiment.name)}\n`);
@@ -61,10 +66,11 @@ export async function experimentToMarkdown(
   if (exp.state) parts.push(`state: ${exp.state}\n`);
   if (exp.percentage_of_traffic !== undefined)
     parts.push(`percentage_of_traffic: ${exp.percentage_of_traffic}\n`);
-  if (exp.percentages) parts.push(`percentages: ${exp.percentages}\n`);
+  if (!switchback && exp.percentages) parts.push(`percentages: ${exp.percentages}\n`);
 
   const unitType = experiment.unit_type as Record<string, unknown> | undefined;
-  if (unitType) parts.push(`unit_type: ${unitType.name ?? unitType.unit_type_id ?? unitType.id}\n`);
+  if (!switchback && unitType)
+    parts.push(`unit_type: ${unitType.name ?? unitType.unit_type_id ?? unitType.id}\n`);
 
   const applications = experiment.applications as Array<Record<string, unknown>> | undefined;
   if (applications && applications.length > 0) {
@@ -157,9 +163,53 @@ export async function experimentToMarkdown(
   if (exp.baseline_participants_per_day)
     parts.push(`baseline_participants: ${exp.baseline_participants_per_day}\n`);
 
+  if (exp.analysis_type !== 'fully_sequential')
+    scalar('minimum_detectable_effect', exp.minimum_detectable_effect);
+  if (exp.analysis_type === 'group_sequential') {
+    for (const key of GROUP_SEQUENTIAL_FIELDS) scalar(key, exp[key]);
+  }
+  scalar('secondary_metric_analysis_type', exp.secondary_metric_analysis_type);
+  if (exp.analysis_type === 'fully_sequential')
+    scalar('fully_sequential_max_duration_interval', exp.fully_sequential_max_duration_interval);
+  if (switchback) {
+    const cluster = exp.switchback_cluster as
+      | { name?: string; switchback_cluster_id?: number; id?: number }
+      | undefined;
+    scalar('randomization_type', 'switchback');
+    scalar(
+      'switchback_cluster',
+      cluster?.name ?? cluster?.switchback_cluster_id ?? cluster?.id ?? exp.switchback_cluster_id
+    );
+    if (Array.isArray(exp.switchback_cluster_values)) {
+      parts.push(
+        `switchback_cluster_values: ${JSON.stringify(exp.switchback_cluster_values.map((value) => String(value)))}\n`
+      );
+    }
+    scalar('switchback_period', exp.switchback_period_interval);
+    scalar('switchback_duration', exp.switchback_duration_interval);
+    for (const key of [
+      'switchback_burn_in',
+      'switchback_burn_out',
+      'switchback_carryover',
+      'switchback_estimand',
+    ])
+      scalar(key, exp[key]);
+  }
+  if (exp.type === 'holdout') {
+    scalar('holdout_type', exp.holdout_type);
+    scalar('holdout_duration_months', exp.holdout_duration_months ?? 'none');
+    scalar('holdout_restart_automatically', exp.holdout_restart_automatically);
+    scalar('holdout_inclusion', exp.holdout_inclusion);
+  }
+  if (Array.isArray(exp.holdout_participation) && exp.holdout_participation.length) {
+    parts.push(
+      `holdout_participation: ${JSON.stringify(exp.holdout_participation.map((row) => `${row.holdout_experiment_id}:${row.mode}`))}\n`
+    );
+  }
+
   parts.push('---\n');
 
-  if (exp.audience) {
+  if (!switchback && exp.audience) {
     let audienceObj: unknown;
     try {
       audienceObj =
@@ -215,8 +265,8 @@ export async function experimentToMarkdown(
           } else {
             parts.push(`![${label}](${relativePath})\n`);
           }
-          if (uploadId) parts.push(`screenshot_id: ${uploadId}\n`);
         }
+        if (uploadId) parts.push(`screenshot_id: ${uploadId}\n`);
       }
     }
   }

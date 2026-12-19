@@ -44,8 +44,10 @@ export function isFullTimestamp(value: string): boolean {
   const match = FULL_TIMESTAMP.exec(value.trim());
   if (!match) return false;
   const [year, month, day, hour, minute, second] = match.slice(1).map((p) => Number(p ?? 0));
-  const date = new Date(Date.UTC(year!, month! - 1, day!));
+  const date = new Date(0);
+  date.setUTCFullYear(year!, month! - 1, day!);
   return (
+    Number.isFinite(Date.parse(value)) &&
     date.getUTCMonth() === month! - 1 &&
     date.getUTCDate() === day &&
     hour! < 24 &&

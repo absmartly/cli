@@ -1,0 +1,97 @@
+import { describe, it, expect, vi } from 'vitest';
+import type { APIClient } from '../../api-client/api-client.js';
+import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
+import { buildImportRequest, importExperiment } from './import.js';
+
+const template = parseExperimentMarkdown(`---
+name: checkout_history
+state: ready
+analysis_type: fully_sequential
+---
+## Variants
+### variant_0
+screenshot_id: 12
+### variant_1
+screenshot: data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7
+
+## Timeline
+### create
+time: 2020-01-01T10:00:00+01:00
+user: Ann Lee <ann@example.com>
+
+### start
+time: 2020-01-02T09:00:00Z
+`);
+
+function stub() {
+  const mock = {
+    listApplications: vi.fn().mockResolvedValue([]),
+    listUnitTypes: vi.fn().mockResolvedValue([]),
+    listCustomSectionFields: vi.fn().mockResolvedValue([]),
+    listUsers: vi.fn().mockResolvedValue([{ id: 8, email: 'ann@example.com' }]),
+    getCurrentUser: vi.fn().mockResolvedValue({ id: 7 }),
+    uploadVariantScreenshot: vi.fn().mockResolvedValue({ id: 13 }),
+    importExperiment: vi.fn().mockResolvedValue({
+      ok: true,
+      experiment: { id: 5, name: 'checkout_history', iteration: 2 },
+    }),
+  };
+  return { mock, client: mock as unknown as APIClient };
+}
+
+describe('historical experiment import', () => {
+  it('resolves timeline actors, strips state, and uploads only inline screenshots', async () => {
+    const { client, mock } = stub();
+    const request = await buildImportRequest(client, {
+      template,
+      iteration: 2,
+      seed: '-9223372036854775808',
+    });
+    expect(mock.listUsers).toHaveBeenCalledWith({
+      search: 'ann@example.com',
+      includeArchived: true,
+    });
+    expect(request.body).toMatchObject({
+      name: 'checkout_history',
+      analysis_type: 'fully_sequential',
+      iteration: 2,
+      seed: '-9223372036854775808',
+      timestamps: {
+        create: { user_id: 8, at: '2020-01-01T09:00:00.000Z' },
+        start: { user_id: 7, at: '2020-01-02T09:00:00.000Z' },
+      },
+    });
+    expect(request.body).not.toHaveProperty('state');
+    await importExperiment(client, request);
+    expect(mock.uploadVariantScreenshot).toHaveBeenCalledOnce();
+    expect(mock.importExperiment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant_screenshots: [
+          { variant: 0, screenshot_file_upload_id: 12 },
+          { variant: 1, screenshot_file_upload_id: 13 },
+        ],
+      })
+    );
+  });
+
+  it('uses the override verbatim and never uploads screenshots in a dry run', async () => {
+    const { client, mock } = stub();
+    const timestampsOverride = { create: { user_id: 6, at: '2020-01-01T00:00:00Z' } };
+    const request = await buildImportRequest(client, {
+      template,
+      timestampsOverride,
+      state: 'created',
+    });
+    await importExperiment(client, request, true);
+    expect(mock.getCurrentUser).not.toHaveBeenCalled();
+    expect(mock.listUsers).not.toHaveBeenCalled();
+    expect(mock.uploadVariantScreenshot).not.toHaveBeenCalled();
+    expect(mock.importExperiment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        state: 'created',
+        timestamps: timestampsOverride,
+        variant_screenshots: [{ variant: 0, screenshot_file_upload_id: 12 }],
+      })
+    );
+  });
+});

@@ -1550,6 +1550,68 @@ abs experiments clone 123 --name my-clone
 abs experiments restart 123 --from-file changes.md --reason hypothesis_iteration
 ```
 
+### Import historical experiments
+
+```bash
+abs --dry-run experiments import --from-file history.md --iteration 1 --source legacy-tool
+abs experiments import --from-file history.md --iteration 1 --source legacy-tool
+abs experiments import --from-file history.md --timestamps @timestamps.json
+```
+
+Import records historical lifecycle actions and comments without replaying them. It requires Create and Admin permission in the experiment category. Iteration defaults to 1; later iterations require the preceding iteration to exist with a closed assignment window and inherit its seeds and datasource unless overridden. Use `--seed` and `--traffic-seed` for signed 64-bit decimal strings and `--datasource` for a datasource name or ID. In YAML, quote seed values to preserve their precision. `--state` explicitly sets the final state; template `state` is ignored, and otherwise the server derives the state from the history.
+
+Put `## Timeline` last in the template. Use full ISO 8601 date-times with `Z` or an explicit offset:
+
+```markdown
+---
+name: checkout_history
+unit_type: user_id
+analysis_type: fixed_horizon
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+user: ann@example.com
+
+### start
+time: 2020-01-03T09:00:00+01:00
+note: Rollout started
+
+### comment
+time: 2020-01-04T09:00:00Z
+id: rollout-check
+
+Initial checks passed.
+
+### stop
+time: 2020-01-20T09:00:00Z
+reason: operational_decision
+```
+
+Actions are `create`, `ready`, `development`, `start`, `full_on` (requires `full_on_variant`), `stop`, `archive`, `unarchive`, and `comment`. `user` accepts an ID, email, or full name and defaults to the authenticated user. Missing `create` is set an hour before the earliest entry; missing stop reasons default to `operational_decision`. Comments are sorted by time, limited to 100, and can use `reply_to` to reference another comment's `id`. Nested replies attach to the top-level comment. Use `--timestamps` with inline JSON or `@file` to supply the API timestamp map instead.
+
+Existing `screenshot_id` values are sent as-is. On a live import, new screenshots are uploaded first; `--dry-run` prints the import request without uploading them or sending the import POST. Read-only lookups still run. An existing name and iteration returns HTTP 409; invalid configuration or history returns HTTP 422. Holdouts, events, and metric results cannot be imported.
+
+### Experiment design fields
+
+| Design | Template fields | Notes |
+| --- | --- | --- |
+| Fully sequential | `analysis_type: fully_sequential`, `fully_sequential_max_duration_interval`, `secondary_metric_analysis_type` | Requires `beta_feature_asympcs_enabled`. Secondary analysis is `fixed_horizon` or `fully_sequential`. Fully sequential primary analysis does not send an MDE or group-sequential settings. Group-sequential analysis uses either an MDE or a max duration, not both. |
+| Switchback | `randomization_type: switchback`, `switchback_cluster`, `switchback_cluster_values`, `switchback_period`, `switchback_duration`, `switchback_burn_in`, `switchback_burn_out`, `switchback_carryover`, `switchback_estimand` | Requires the `switchbacks` dev flag. Use an existing cluster name or ID. Period and duration are whole hours (`6h`, `144h`); duration must be at least six periods and a multiple of the period. Fixed horizon, 100% traffic, guardrail-only secondary metrics, and no full-on. Unit type, audience, and variant split are not sent. |
+| Holdout | `type: holdout`, `holdout_type`, `holdout_percentage` or `percentages`, `holdout_duration_months`, `holdout_restart_automatically`, `holdout_inclusion` | Live create only; requires `beta_feature_holdouts_enabled`. `full` has two arms and `all_full_on` has three. Held-out shares are whole percentages from 1 to 10 and together cannot exceed 10%. Duration is 3, 6, or 12 months, or omitted to run until stopped. Automatic restart requires a duration. Holdouts cannot start in development. |
+
+Regular unit-randomized tests can specify `holdout_participation` as a list such as `["42:out", "Global holdout:in"]`. See `abs experiments create --help` for the corresponding flags, including `--fs-max-duration-interval`, `--switchback-cluster`, and `--holdout-type`.
+
+Manage clusters separately with `abs switchback-clusters list`, `get`, `create`, `archive`, and `link`. For example:
+
+```bash
+abs switchback-clusters create --name Store --description 'Group assignments by store'
+abs switchback-clusters link Store --unit-type user_id --attribute-path store
+abs switchback-clusters link Store --goal checkout --property-path store
+```
+
 ### Template format
 
 ```markdown

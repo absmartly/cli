@@ -64,7 +64,7 @@ export async function buildPayloadFromTemplate(
     template.teams?.length ? client.listTeams() : Promise.resolve([]),
     template.tags?.length ? client.listExperimentTags() : Promise.resolve([]),
     template.randomization_type === 'switchback'
-      ? client.listSwitchbackClusters({ items: 1000 })
+      ? client.listSwitchbackClusters()
       : Promise.resolve([]),
   ]);
 

@@ -50,6 +50,7 @@ export type {
   Application,
   Environment,
   UnitType,
+  SwitchbackCluster,
   Role,
   Permission,
   Webhook,
@@ -127,3 +128,5 @@ export type { CreateFromOptionsInput } from './payload/build-from-options.js';
 export { buildPayloadFromOptions } from './payload/build-from-options.js';
 
 export { mergeTemplateOverrides } from './template/merge-overrides.js';
+export type { ImportTimestamps, ImportStamp, ImportComment } from './payload/import-timestamps.js';
+export type { TimelineEntry, TimelineAction } from './template/timeline.js';
