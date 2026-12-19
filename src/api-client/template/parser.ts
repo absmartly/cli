@@ -26,8 +26,11 @@ export const KNOWN_BODY_SECTIONS = [
 ];
 const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
 const isKnownSection = (line: string) => TIMELINE_TERMINATORS.has(line.trim());
-const isFenceBoundary = (line: string) =>
-  isKnownSection(line) || line.trim() === `## ${TIMELINE_SECTION}`;
+// A standalone ```json opener after ## Audience belongs to that section.
+// This is stronger evidence of structure than a bare heading. In ambiguous
+// input prefer the Audience block; use an outer tilde fence to quote it.
+const isAudienceFence = (line: string, previousNonblank: string) =>
+  previousNonblank === '## Audience' && /^ {0,3}```json$/.test(line);
 
 // `fenced` (from fencedLines) marks lines in fenced code, whose headings are
 // note or section text rather than structure.
@@ -187,8 +190,8 @@ export function parseExperimentMarkdown(
   const sections: Record<string, string> = {};
   let currentSection = '';
   const lines = markdownContent.split('\n');
-  const fenced = fencedLines(lines, isFenceBoundary);
-  let timelineContent: string | undefined;
+  const fenced = fencedLines(lines, isAudienceFence);
+  let timelineRange: { from: number; to: number } | undefined;
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
@@ -209,14 +212,14 @@ export function parseExperimentMarkdown(
       if (
         stop < lines.length &&
         !sectionIsUsed(lines, fenced, stop) &&
-        lastCommentIsEmpty(lines, index + 1, stop)
+        lastCommentIsEmpty(lines, fenced, index + 1, stop)
       ) {
         stop = nextHeading(lines, fenced, stop + 1);
       }
       if (stop < lines.length && !sectionIsUsed(lines, fenced, stop)) {
         template.timeline_end_section = lines[stop]!.trim().slice(3);
       }
-      timelineContent = lines.slice(index + 1, stop).join('\n');
+      timelineRange = { from: index + 1, to: stop };
       currentSection = '';
       index = stop - 1;
       continue;
@@ -251,8 +254,9 @@ export function parseExperimentMarkdown(
   }
   template.type = options.type ?? fileType ?? options.defaultType ?? 'test';
 
-  if (timelineContent !== undefined && !options.ignoreTimeline) {
-    template.timeline = parseTimeline(timelineContent, isFenceBoundary);
+  if (timelineRange && !options.ignoreTimeline) {
+    const { from, to } = timelineRange;
+    template.timeline = parseTimeline(lines.slice(from, to).join('\n'), fenced.slice(from, to));
   }
 
   if (template.percentage_of_traffic !== undefined) {
@@ -330,9 +334,9 @@ function sectionIsUsed(lines: string[], fenced: boolean[], start: number): boole
 }
 
 /** True when the last entry of the timeline in `lines[from, to)` is a comment with no text. */
-function lastCommentIsEmpty(lines: string[], from: number, to: number): boolean {
+function lastCommentIsEmpty(lines: string[], fenced: boolean[], from: number, to: number): boolean {
   try {
-    const last = parseTimeline(lines.slice(from, to).join('\n'), isFenceBoundary).at(-1);
+    const last = parseTimeline(lines.slice(from, to).join('\n'), fenced.slice(from, to)).at(-1);
     return last?.action === 'comment' && !last.note?.trim();
   } catch {
     // Invalid entries are reported when the timeline is parsed for real.

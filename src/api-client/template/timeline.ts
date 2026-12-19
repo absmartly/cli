@@ -42,52 +42,54 @@ const METADATA_LINE = /^(\w+):[^\S\n]*(.*)$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
- * Marks closed fenced code blocks, delimiters included. At a section boundary
- * an open fence is treated as stray, so it cannot hide later sections.
+ * Marks closed fenced code blocks, delimiters included. An explicit section
+ * opener owns its closing fence: an earlier opener of that character cannot
+ * look past it for a close. Bare headings alone do not break a code block.
  */
 export function fencedLines(
   lines: string[],
-  isBoundary: (line: string) => boolean = () => false
+  isSectionFence?: (line: string, previousNonblank: string) => boolean
 ): boolean[] {
   const fenced = new Array<boolean>(lines.length).fill(false);
+  let previousNonblank = '';
   const delimiters = lines.map((line) => {
-    if (isBoundary(line)) return 'boundary' as const;
-    const match = FENCE_OPEN.exec(line.trimEnd());
+    const text = line.trimEnd();
+    if (!text) return undefined;
+    const previous = previousNonblank;
+    previousNonblank = text;
+    const match = FENCE_OPEN.exec(text);
     if (!match) return undefined;
     const fence = match[1]!;
     const info = match[2]!;
     if (fence[0] === '`' && info.includes('`')) return undefined;
-    return { char: fence[0] as '`' | '~', length: fence.length, closes: info === '' };
+    return {
+      char: fence[0] as '`' | '~',
+      length: fence.length,
+      closes: info === '',
+      startsSection: info !== '' && isSectionFence?.(text, previous),
+    };
   });
 
-  // Record whether each opener could close before the next boundary. This
-  // avoids repeatedly scanning ahead for unclosed fences of different lengths.
+  // Each opener can see the longest compatible closing delimiter before the
+  // next explicit section fence. Two passes avoid searching ahead per opener.
   const canClose = new Array<boolean>(lines.length).fill(false);
   const longestClose = { '`': 0, '~': 0 };
   for (let i = lines.length - 1; i >= 0; i--) {
     const delimiter = delimiters[i];
-    if (delimiter === 'boundary') {
-      longestClose['`'] = longestClose['~'] = 0;
-    } else if (delimiter) {
-      const { char, length, closes } = delimiter;
-      canClose[i] = longestClose[char] >= length;
-      if (closes) longestClose[char] = Math.max(longestClose[char], length);
-    }
+    if (!delimiter) continue;
+    const { char, length, closes, startsSection } = delimiter;
+    canClose[i] = longestClose[char] >= length;
+    if (startsSection && canClose[i]) longestClose[char] = 0;
+    if (closes) longestClose[char] = Math.max(longestClose[char], length);
   }
 
   let open: { char: string; length: number } | undefined;
   for (const [i, delimiter] of delimiters.entries()) {
     if (open) {
       fenced[i] = true;
-      if (
-        delimiter &&
-        delimiter !== 'boundary' &&
-        delimiter.closes &&
-        delimiter.char === open.char &&
-        delimiter.length >= open.length
-      )
+      if (delimiter?.closes && delimiter.char === open.char && delimiter.length >= open.length)
         open = undefined;
-    } else if (delimiter && delimiter !== 'boundary' && canClose[i]) {
+    } else if (delimiter && canClose[i]) {
       open = delimiter;
       fenced[i] = true;
     }
@@ -171,10 +173,7 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
  * Parses the body of a `## Timeline` section: `### <action>` entries, each
  * with leading `key: value` metadata and free markdown note text.
  */
-export function parseTimeline(
-  content: string,
-  isBoundary?: (line: string) => boolean
-): TimelineEntry[] {
+export function parseTimeline(content: string, fenced?: boolean[]): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let current: { action: TimelineAction; lines: string[] } | undefined;
   const flush = () => {
@@ -182,7 +181,7 @@ export function parseTimeline(
   };
 
   const lines = content.split('\n');
-  const fenced = fencedLines(lines, isBoundary);
+  fenced ??= fencedLines(lines);
   for (const [index, line] of lines.entries()) {
     const action = fenced[index] ? undefined : actionOf(line);
     // Inside an entry, an action-named heading only starts a new entry when

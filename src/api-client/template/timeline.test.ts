@@ -521,7 +521,7 @@ time: 2020-01-02T09:00:00Z
 Example:
 
 \`\`\`
-## Example section
+## Variants
 ### stop
 time: 2020-01-03T09:00:00Z
 \`\`\`
@@ -536,10 +536,39 @@ It helps.
       {
         action: 'comment',
         time: '2020-01-02T09:00:00Z',
-        note: 'Example:\n\n\`\`\`\n## Example section\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
+        note: 'Example:\n\n\`\`\`\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
       },
     ]);
     expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
+  });
+
+  it('can quote an Audience JSON block in a tilde fence before a real Audience section', () => {
+    const example = [
+      '~~~markdown',
+      '## Audience',
+      '```json',
+      '{"example":true}',
+      '```',
+      '### stop',
+      'time: 2020-01-03T09:00:00Z',
+      '~~~',
+    ].join('\n');
+    const template = parseExperimentMarkdown(
+      [
+        '## Timeline',
+        '### comment',
+        'time: 2020-01-02T09:00:00Z',
+        example,
+        '## Audience',
+        '```json',
+        '{"operator":"and","filters":[]}',
+        '```',
+      ].join('\n')
+    );
+    expect(template.timeline).toEqual([
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: example },
+    ]);
+    expect(template.audience).toBe('{"operator":"and","filters":[]}');
   });
 
   it('does not warn about section titles inside fenced code', () => {
