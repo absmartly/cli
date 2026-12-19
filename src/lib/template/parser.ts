@@ -26,7 +26,7 @@ export function readTemplateFile(filePath: string): string {
   }
 }
 
-export function parseExperimentFile(filePath: string) {
+export function parseExperimentFile(filePath: string, options?: { ignoreTimeline?: boolean }) {
   const content = readTemplateFile(filePath);
-  return parseExperimentMarkdown(content);
+  return parseExperimentMarkdown(content, options);
 }

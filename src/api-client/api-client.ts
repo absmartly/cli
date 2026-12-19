@@ -1,3 +1,4 @@
+import type { ScreenshotData } from './template/screenshot.js';
 import { APIError } from './http-client.js';
 import { extractAngleBracketed } from '../lib/utils/linear-match.js';
 import type { HttpClient, HttpRequestConfig, HttpResponse } from './http-client.js';
@@ -260,6 +261,38 @@ export class APIClient {
     const response = await this.request('POST', '/experiments', { data });
     this.validateOkResponse(response, 'createExperiment');
     return this.validateEntityResponse<Experiment>(response, 'experiment', 'createExperiment');
+  }
+
+  async importExperiment(data: Record<string, unknown>): Promise<{
+    ok: true;
+    experiment: Experiment;
+    experiment_note?: unknown;
+    errors?: string[];
+  }> {
+    const response = await this.request('POST', '/experiments/import', { data });
+    this.validateOkResponse(response, 'importExperiment');
+    this.validateEntityResponse<Experiment>(response, 'experiment', 'importExperiment');
+    return response.data as {
+      ok: true;
+      experiment: Experiment;
+      experiment_note?: unknown;
+      errors?: string[];
+    };
+  }
+
+  async uploadVariantScreenshot(file: ScreenshotData): Promise<{ id: number }> {
+    const response = await this.request('POST', '/file_uploads/variant_screenshots', {
+      data: { file },
+    });
+    const uploaded = this.validateEntityResponse<{ id: number }>(
+      response,
+      'file',
+      'uploadVariantScreenshot'
+    );
+    if (!Number.isSafeInteger(uploaded.id) || uploaded.id < 1) {
+      throw new Error('Screenshot upload response is missing a valid file ID');
+    }
+    return uploaded;
   }
 
   async updateExperiment(

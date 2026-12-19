@@ -1,3 +1,4 @@
+export { buildImportRequest, importExperiment, type ImportExperimentParams } from './import.js';
 export { listExperiments } from './list.js';
 export type { ListExperimentsParams } from './list.js';
 

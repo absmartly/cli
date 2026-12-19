@@ -83,7 +83,10 @@ export interface ExperimentTemplate {
  */
 export const MAX_TEMPLATE_LENGTH = 10 * 1024 * 1024;
 
-export function parseExperimentMarkdown(content: string): ExperimentTemplate {
+export function parseExperimentMarkdown(
+  content: string,
+  options: { ignoreTimeline?: boolean } = {}
+): ExperimentTemplate {
   if (content.length > MAX_TEMPLATE_LENGTH) {
     throw new Error(
       `Template content is ${content.length} characters; the limit is ${MAX_TEMPLATE_LENGTH}`
@@ -186,7 +189,7 @@ export function parseExperimentMarkdown(content: string): ExperimentTemplate {
     }
   }
 
-  if (timelineContent !== undefined) {
+  if (timelineContent !== undefined && !options.ignoreTimeline) {
     template.timeline = parseTimeline(timelineContent);
   }
 
