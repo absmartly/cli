@@ -6,6 +6,10 @@ import { getAPIClientFromOptions, getGlobalOptions } from '../../lib/utils/api-h
 import { DryRunError } from '../../api-client/http-client.js';
 import { resetCommand } from '../../test/helpers/command-reset.js';
 
+import { runInteractiveEditor } from '../../lib/interactive/run.js';
+
+vi.mock('../../lib/interactive/run.js', () => ({ runInteractiveEditor: vi.fn() }));
+
 vi.mock('../../lib/utils/api-helper.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/utils/api-helper.js')>();
   return {
@@ -96,6 +100,37 @@ config: {"color":"blue"}
             { name: 'treatment', variant: 1, config: '{"color":"blue"}' },
           ],
         })
+      );
+    });
+
+    it('creates a type-less file as a feature under the features alias', async () => {
+      writeFileSync(tmpFile, '---\nname: alias-exp\n---\n');
+      const argv = process.argv;
+      process.argv = ['node', 'abs', 'features', 'create'];
+      try {
+        await createCommand.parseAsync(['--from-file', tmpFile], { from: 'user' });
+        expect(mockClient.createExperiment).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'alias-exp', type: 'feature' })
+        );
+        expect(mockClient.createExperiment.mock.calls[0]![0]).not.toHaveProperty('analysis_type');
+      } finally {
+        process.argv = argv;
+      }
+    });
+
+    it('uses the file type in the interactive editor and submitted payload', async () => {
+      writeFileSync(tmpFile, '---\nname: interactive-exp\ntype: feature\n---\n');
+      vi.mocked(runInteractiveEditor).mockImplementationOnce(async (_, initial) => initial);
+
+      await createCommand.parseAsync(['--from-file', tmpFile, '--interactive'], { from: 'user' });
+
+      expect(runInteractiveEditor).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({ type: 'feature' }),
+        'feature'
+      );
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'interactive-exp', type: 'feature' })
       );
     });
 

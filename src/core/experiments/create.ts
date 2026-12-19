@@ -158,7 +158,9 @@ export async function createExperimentFromTemplate(
   client: APIClient,
   params: CreateExperimentFromTemplateParams
 ): Promise<CommandResult<CreateExperimentResult>> {
-  const template = parseExperimentMarkdown(params.templateContent);
+  const template = parseExperimentMarkdown(params.templateContent, {
+    defaultType: params.defaultType,
+  });
   if (params.name) template.name = params.name;
   if (params.displayName) template.display_name = params.displayName;
 

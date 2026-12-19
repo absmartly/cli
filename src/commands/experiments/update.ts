@@ -113,7 +113,7 @@ updateCommand.action(
     if (options.interactive) {
       const experiment = await client.getExperiment(id);
       const md = await experimentToMarkdown(experiment);
-      const template = parseExperimentMarkdown(md);
+      const template = parseExperimentMarkdown(md, { defaultType: getDefaultType() });
       const edited = await runInteractiveEditor(client, template, getDefaultType());
       if (!edited) return;
       const resolved = await buildPayloadFromTemplate(client, edited, getDefaultType());

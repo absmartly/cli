@@ -521,7 +521,7 @@ time: 2020-01-02T09:00:00Z
 Example:
 
 \`\`\`
-## Variants
+## Example section
 ### stop
 time: 2020-01-03T09:00:00Z
 \`\`\`
@@ -536,7 +536,7 @@ It helps.
       {
         action: 'comment',
         time: '2020-01-02T09:00:00Z',
-        note: 'Example:\n\n\`\`\`\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
+        note: 'Example:\n\n\`\`\`\n## Example section\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
       },
     ]);
     expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });

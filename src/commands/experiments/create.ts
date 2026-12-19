@@ -158,7 +158,7 @@ createCommand.action(
       const base = options.fromFile
         ? parseFile(options.fromFile)
         : { type: defaultType, percentages: '50/50', variants: [], custom_fields: {} };
-      const edited = await runInteractiveEditor(client, base, defaultType);
+      const edited = await runInteractiveEditor(client, base, base.type ?? defaultType);
       if (!edited) return;
       const result = await buildPayloadFromTemplate(client, edited, defaultType);
       for (const warning of result.warnings) {

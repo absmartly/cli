@@ -5,6 +5,33 @@ import { allStrings } from '../../test/helpers/differential.js';
 import { bySize, expectLinear } from '../../test/helpers/timing.js';
 
 describe('parseExperimentMarkdown', () => {
+  it.each([
+    [
+      'timeline comment',
+      '## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n```\n### start\ntime: 2020-01-02T09:00:00Z',
+      ['comment', 'start'],
+    ],
+    ['description', '## Description\n```', undefined],
+  ])('does not pair a stray fence in a %s with the Audience fence', (_, prefix, actions) => {
+    const result = parseExperimentMarkdown(
+      [
+        prefix,
+        '## Variants',
+        '### variant_0',
+        'name: control',
+        '### variant_1',
+        'name: treatment',
+        '## Audience',
+        '```json',
+        '{"operator":"and","filters":[]}',
+        '```',
+      ].join('\n')
+    );
+    expect(result.timeline?.map((entry) => entry.action)).toEqual(actions);
+    expect(result.variants?.map((variant) => variant.name)).toEqual(['control', 'treatment']);
+    expect(result.audience).toBe('{"operator":"and","filters":[]}');
+  });
+
   it('should parse frontmatter fields', () => {
     const md = `---
 name: my_exp

@@ -111,6 +111,20 @@ describe('experiments import command', () => {
     expect(consoleSpy.mock.calls.flat().join(' ')).toContain('Experiment imported with ID: 9');
   });
 
+  it('imports a type-less file as a feature under the features alias', async () => {
+    const argv = process.argv;
+    process.argv = ['node', 'abs', 'features', 'import'];
+    try {
+      await importCommand.parseAsync(['--from-file', tmpFile], { from: 'user' });
+      expect(mockClient.importExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'feature' })
+      );
+      expect(mockClient.importExperiment.mock.calls[0]![0]).not.toHaveProperty('analysis_type');
+    } finally {
+      process.argv = argv;
+    }
+  });
+
   it('under --dry-run skips the upload, reports it, and exits cleanly', async () => {
     vi.mocked(getGlobalOptions).mockReturnValue({ output: 'table', dryRun: true } as never);
     mockClient.importExperiment.mockRejectedValueOnce(

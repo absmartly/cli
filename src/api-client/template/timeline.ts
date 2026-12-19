@@ -39,36 +39,58 @@ const FULL_TIMESTAMP =
 const ACTION_HEADING = /^###[^\S\n]+(\w+)[^\S\n]*$/;
 const METADATA_LINE = /^(\w+):[^\S\n]*(.*)$/;
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
- * Marks the lines inside a fenced code block (``` or ~~~), delimiters
- * included, so headings in code examples are not read as structure. A fence
- * with no closing line marks nothing: a stray fence must not swallow the rest
- * of the template.
+ * Marks closed fenced code blocks, delimiters included. At a section boundary
+ * an open fence is treated as stray, so it cannot hide later sections.
  */
-export function fencedLines(lines: string[]): boolean[] {
-  const fenced: boolean[] = new Array<boolean>(lines.length).fill(false);
-  // Shortest fence of each character already found to have no closing line;
-  // a later fence at least as long has none either, so it is not searched
-  // again (which keeps many unclosed fences linear).
-  const unclosed: Record<string, number> = { '`': Infinity, '~': Infinity };
-  for (let index = 0; index < lines.length; index++) {
-    const match = FENCE_OPEN.exec(lines[index]!);
-    if (!match) continue;
+export function fencedLines(
+  lines: string[],
+  isBoundary: (line: string) => boolean = () => false
+): boolean[] {
+  const fenced = new Array<boolean>(lines.length).fill(false);
+  const delimiters = lines.map((line) => {
+    if (isBoundary(line)) return 'boundary' as const;
+    const match = FENCE_OPEN.exec(line.trimEnd());
+    if (!match) return undefined;
     const fence = match[1]!;
-    // A backtick fence's info string cannot contain a backtick (that is inline code).
-    if (fence[0] === '`' && lines[index]!.slice(match[0].length).includes('`')) continue;
-    if (fence.length >= unclosed[fence[0]!]!) continue;
-    const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[^\\S\\n]*$`);
-    let end = index + 1;
-    while (end < lines.length && !close.test(lines[end]!)) end++;
-    if (end === lines.length) {
-      unclosed[fence[0]!] = fence.length;
-      continue;
+    const info = match[2]!;
+    if (fence[0] === '`' && info.includes('`')) return undefined;
+    return { char: fence[0] as '`' | '~', length: fence.length, closes: info === '' };
+  });
+
+  // Record whether each opener could close before the next boundary. This
+  // avoids repeatedly scanning ahead for unclosed fences of different lengths.
+  const canClose = new Array<boolean>(lines.length).fill(false);
+  const longestClose = { '`': 0, '~': 0 };
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const delimiter = delimiters[i];
+    if (delimiter === 'boundary') {
+      longestClose['`'] = longestClose['~'] = 0;
+    } else if (delimiter) {
+      const { char, length, closes } = delimiter;
+      canClose[i] = longestClose[char] >= length;
+      if (closes) longestClose[char] = Math.max(longestClose[char], length);
     }
-    for (let i = index; i <= end; i++) fenced[i] = true;
-    index = end;
+  }
+
+  let open: { char: string; length: number } | undefined;
+  for (const [i, delimiter] of delimiters.entries()) {
+    if (open) {
+      fenced[i] = true;
+      if (
+        delimiter &&
+        delimiter !== 'boundary' &&
+        delimiter.closes &&
+        delimiter.char === open.char &&
+        delimiter.length >= open.length
+      )
+        open = undefined;
+    } else if (delimiter && delimiter !== 'boundary' && canClose[i]) {
+      open = delimiter;
+      fenced[i] = true;
+    }
   }
   return fenced;
 }
@@ -149,7 +171,10 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
  * Parses the body of a `## Timeline` section: `### <action>` entries, each
  * with leading `key: value` metadata and free markdown note text.
  */
-export function parseTimeline(content: string): TimelineEntry[] {
+export function parseTimeline(
+  content: string,
+  isBoundary?: (line: string) => boolean
+): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let current: { action: TimelineAction; lines: string[] } | undefined;
   const flush = () => {
@@ -157,7 +182,7 @@ export function parseTimeline(content: string): TimelineEntry[] {
   };
 
   const lines = content.split('\n');
-  const fenced = fencedLines(lines);
+  const fenced = fencedLines(lines, isBoundary);
   for (const [index, line] of lines.entries()) {
     const action = fenced[index] ? undefined : actionOf(line);
     // Inside an entry, an action-named heading only starts a new entry when

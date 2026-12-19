@@ -168,7 +168,9 @@ export async function buildUpdateChanges(
   }
 
   if (params.templateContent) {
-    const template = parseExperimentMarkdown(params.templateContent);
+    const template = parseExperimentMarkdown(params.templateContent, {
+      defaultType: params.defaultType,
+    });
     const resolved = await buildPayloadFromTemplate(client, template, params.defaultType);
     warnings.push(...resolved.warnings);
     Object.assign(changes, withAnalysisReset(resolved.payload));

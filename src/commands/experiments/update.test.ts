@@ -1,3 +1,4 @@
+import { runInteractiveEditor } from '../../lib/interactive/run.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { updateCommand } from './update.js';
 import { getAPIClientFromOptions, getGlobalOptions } from '../../lib/utils/api-helper.js';
@@ -5,6 +6,11 @@ import { readTemplateFile } from '../../lib/template/parser.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { resetCommand } from '../../test/helpers/command-reset.js';
 import { DryRunError } from '../../api-client/http-client.js';
+
+vi.mock('../../lib/interactive/run.js', () => ({ runInteractiveEditor: vi.fn() }));
+vi.mock('../../api-client/template/serializer.js', () => ({
+  experimentToMarkdown: vi.fn().mockResolvedValue('---\nname: flag\n---\n'),
+}));
 
 vi.mock('../../lib/utils/api-helper.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/utils/api-helper.js')>();
@@ -318,6 +324,47 @@ describe('update command', () => {
       }),
       undefined
     );
+  });
+
+  it('updates from a type-less file as a feature under the features alias', async () => {
+    const { parseExperimentMarkdown: parse } = await vi.importActual<
+      typeof import('../../api-client/template/parser.js')
+    >('../../api-client/template/parser.js');
+    vi.mocked(parseExperimentMarkdown).mockImplementationOnce(parse);
+    vi.mocked(readTemplateFile).mockReturnValueOnce('---\nname: flag\n---\n');
+    const argv = process.argv;
+    process.argv = ['node', 'abs', 'features', 'update'];
+    try {
+      await updateCommand.parseAsync(['42', '--from-file', 'flag.md'], { from: 'user' });
+      expect(mockClient.updateExperiment).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({ type: 'feature', name: 'flag' }),
+        undefined
+      );
+      expect(mockClient.updateExperiment.mock.calls[0]![1]).not.toHaveProperty('analysis_type');
+    } finally {
+      process.argv = argv;
+    }
+  });
+
+  it('opens a type-less interactive update template as a feature under the features alias', async () => {
+    const { parseExperimentMarkdown: parse } = await vi.importActual<
+      typeof import('../../api-client/template/parser.js')
+    >('../../api-client/template/parser.js');
+    vi.mocked(parseExperimentMarkdown).mockImplementationOnce(parse);
+    vi.mocked(runInteractiveEditor).mockResolvedValueOnce(null);
+    const argv = process.argv;
+    process.argv = ['node', 'abs', 'features', 'update'];
+    try {
+      await updateCommand.parseAsync(['42', '--interactive'], { from: 'user' });
+      expect(runInteractiveEditor).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({ type: 'feature' }),
+        'feature'
+      );
+    } finally {
+      process.argv = argv;
+    }
   });
 
   it('lets the global --dry-run short-circuit at the API client (no local flag)', async () => {

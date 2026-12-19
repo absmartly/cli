@@ -67,7 +67,9 @@ export async function buildRestartChanges(
   const warnings: string[] = [];
 
   if (params.templateContent) {
-    const newTemplate = parseExperimentMarkdown(params.templateContent);
+    const newTemplate = parseExperimentMarkdown(params.templateContent, {
+      defaultType: params.asType || params.defaultType,
+    });
     const result = await buildPayloadFromTemplate(
       client,
       newTemplate,

@@ -42,10 +42,12 @@ export async function buildClonePayload(
       : {}),
   });
 
-  let template = parseExperimentMarkdown(md);
+  let template = parseExperimentMarkdown(md, { defaultType: params.defaultType });
 
   if (params.overrideContent) {
-    const overrideTemplate = parseExperimentMarkdown(params.overrideContent);
+    const overrideTemplate = parseExperimentMarkdown(params.overrideContent, {
+      defaultType: template.type ?? params.defaultType,
+    });
     template = mergeTemplateOverrides(template, overrideTemplate);
   }
 

@@ -25,11 +25,14 @@ export const KNOWN_BODY_SECTIONS = [
   'Custom Fields',
 ];
 const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
+const isKnownSection = (line: string) => TIMELINE_TERMINATORS.has(line.trim());
+const isFenceBoundary = (line: string) =>
+  isKnownSection(line) || line.trim() === `## ${TIMELINE_SECTION}`;
 
 // `fenced` (from fencedLines) marks lines in fenced code, whose headings are
 // note or section text rather than structure.
 const isTerminator = (lines: string[], fenced: boolean[], i: number) =>
-  !fenced[i] && TIMELINE_TERMINATORS.has(lines[i]!.trim());
+  !fenced[i] && isKnownSection(lines[i]!);
 
 const isHeading = (lines: string[], fenced: boolean[], i: number) =>
   !fenced[i] && lines[i]!.startsWith('## ');
@@ -184,7 +187,7 @@ export function parseExperimentMarkdown(
   const sections: Record<string, string> = {};
   let currentSection = '';
   const lines = markdownContent.split('\n');
-  const fenced = fencedLines(lines);
+  const fenced = fencedLines(lines, isFenceBoundary);
   let timelineContent: string | undefined;
 
   for (let index = 0; index < lines.length; index++) {
@@ -249,7 +252,7 @@ export function parseExperimentMarkdown(
   template.type = options.type ?? fileType ?? options.defaultType ?? 'test';
 
   if (timelineContent !== undefined && !options.ignoreTimeline) {
-    template.timeline = parseTimeline(timelineContent);
+    template.timeline = parseTimeline(timelineContent, isFenceBoundary);
   }
 
   if (template.percentage_of_traffic !== undefined) {
@@ -329,7 +332,7 @@ function sectionIsUsed(lines: string[], fenced: boolean[], start: number): boole
 /** True when the last entry of the timeline in `lines[from, to)` is a comment with no text. */
 function lastCommentIsEmpty(lines: string[], from: number, to: number): boolean {
   try {
-    const last = parseTimeline(lines.slice(from, to).join('\n')).at(-1);
+    const last = parseTimeline(lines.slice(from, to).join('\n'), isFenceBoundary).at(-1);
     return last?.action === 'comment' && !last.note?.trim();
   } catch {
     // Invalid entries are reported when the timeline is parsed for real.
