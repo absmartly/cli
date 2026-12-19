@@ -229,6 +229,15 @@ abs experiments create --from-file experiment.md         # from template
 abs experiments create --name my-experiment --dry-run    # preview the request (stderr)
 abs experiments create --name my-experiment --dry-run --curl  # preview as curl command
 cat template.md | abs experiments create --from-file -   # from stdin
+abs experiments create --name fst --analysis-type fully_sequential --fs-max-duration-interval 8w
+abs experiments create --name sb --randomization-type switchback --switchback-cluster Store \
+  --switchback-period 6h --switchback-duration 144h --switchback-burn-in 30m --guardrail-metrics "Revenue"
+abs experiments create --name ho --type holdout --holdout-type full --holdout-percentage 5 \
+  --holdout-duration-months 6 --unit-type 1
+
+# Import a historical experiment with its timeline (see "Import historical experiments")
+abs experiments import --from-file history.md --source legacy-tool
+abs --dry-run experiments import --from-file history.md  # print the import body only
 
 # Clone an experiment
 abs experiments clone 123 --name my-clone                # clone with new name
@@ -1146,6 +1155,19 @@ abs units create --name "device_id"
 abs units update 1 --name "user_id"
 abs units archive 1
 abs units archive 1 --unarchive
+```
+
+### Switchback clusters
+
+Aliases: `sb-clusters`. Needs the `switchbacks` dev flag.
+
+```bash
+abs switchback-clusters list
+abs switchback-clusters get Store
+abs switchback-clusters create --name Store --description "Units in the same store switch together"
+abs switchback-clusters archive Store
+abs switchback-clusters link Store --unit-type user_id --attribute-path store
+abs switchback-clusters link Store --goal checkout --property-path store
 ```
 
 ### Administration

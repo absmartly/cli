@@ -20,7 +20,9 @@ const list = createListCommand({
   description: 'List switchback clusters',
   fetch: (client, options) => client.listSwitchbackClusters(options),
 });
-const get = new Command('get').argument('<cluster>', 'cluster name or ID');
+const get = new Command('get')
+  .description('Get a switchback cluster')
+  .argument('<cluster>', 'cluster name or ID');
 get.action(
   withErrorHandling(async (ref: string) => {
     const options = getGlobalOptions(get);
@@ -30,7 +32,8 @@ get.action(
 );
 
 const create = new Command('create')
-  .requiredOption('--name <name>')
+  .description('Create a switchback cluster')
+  .requiredOption('--name <name>', 'cluster name')
   .option('--description <text>', 'cluster description', '');
 create.action(
   withErrorHandling(async ({ name, description }) => {
@@ -46,8 +49,9 @@ create.action(
 );
 
 const archive = new Command('archive')
+  .description('Archive or unarchive a switchback cluster')
   .argument('<cluster>', 'cluster name or ID')
-  .option('--unarchive');
+  .option('--unarchive', 'unarchive instead');
 archive.action(
   withErrorHandling(async (ref: string, { unarchive }) => {
     const options = getGlobalOptions(archive);
@@ -62,6 +66,9 @@ archive.action(
 );
 
 const link = new Command('link')
+  .description(
+    'Link a cluster to a unit type attribute or a goal property (keeps links to other clusters)'
+  )
   .argument('<cluster>', 'cluster name or ID')
   .option('--unit-type <ref>', 'unit type name or ID')
   .option('--attribute-path <path>', 'unit attribute path')
