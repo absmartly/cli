@@ -392,6 +392,8 @@ export interface BuildPayloadOptions {
 export interface BuildPayloadResult {
   payload: Record<string, unknown>;
   warnings: string[];
+  /** Titles of the custom sections the template's fields were matched against. */
+  customSectionTitles?: string[];
 }
 
 export async function buildExperimentPayload(
@@ -615,5 +617,12 @@ export async function buildExperimentPayload(
   }
   warnings.push(...customFieldResult.warnings);
 
-  return { payload, warnings };
+  const customSectionTitles = [
+    ...new Set(
+      (context.customSectionFields ?? [])
+        .map((f) => f.custom_section?.title)
+        .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+    ),
+  ];
+  return { payload, warnings, customSectionTitles };
 }

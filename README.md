@@ -1582,7 +1582,7 @@ abs experiments import --from-file history.md --timestamps @timestamps.json
 
 Import records historical lifecycle actions and comments without replaying them. It requires Create and Admin permission in the experiment category. Iteration defaults to 1; later iterations require the preceding iteration to exist with a closed assignment window and inherit its seeds and datasource unless overridden. Use `--seed` and `--traffic-seed` for signed 64-bit decimal strings and `--datasource` for a datasource name or ID. In YAML, quote seed values to preserve their precision. `--state` explicitly sets the final state; template `state` is ignored, and otherwise the server derives the state from the history.
 
-Put `## Timeline` last in the template. Use full ISO 8601 date-times with `Z` or an explicit offset:
+Put `## Timeline` last in the template. It ends at the next known section (`## Variants`, `## Audience`, `## Description`, and the other generated sections); any other `## ` heading stays in the comment text, and import warns when that heading matches one of your custom sections. Use full ISO 8601 date-times with `Z` or an explicit offset:
 
 ```markdown
 ---
@@ -1612,9 +1612,9 @@ time: 2020-01-20T09:00:00Z
 reason: operational_decision
 ```
 
-Actions are `create`, `ready`, `development`, `start`, `full_on` (requires `full_on_variant`), `stop`, `archive`, `unarchive`, and `comment`. `user` accepts an ID, email, or full name and defaults to the authenticated user. Missing `create` is set an hour before the earliest entry; missing stop reasons default to `operational_decision`. Comments are sorted by time, limited to 100, and can use `reply_to` to reference another comment's `id`. Nested replies attach to the top-level comment. Use `--timestamps` with inline JSON or `@file` to supply the API timestamp map instead.
+Actions are `create`, `ready`, `development`, `start`, `full_on` (requires `full_on_variant`), `stop`, `archive`, `unarchive`, and `comment`. `user` accepts an ID, email, or full name and defaults to the authenticated user. Missing `create` is set an hour before the earliest entry; missing stop reasons default to `operational_decision`. Comments are sorted by time, limited to 100, and kept between the create time and two minutes before now (lifecycle times inside those two minutes are rejected, to absorb clock skew). Use `reply_to` to reference another comment's `id`. Nested replies attach to the top-level comment, and a reply written before its parent is placed right after it. Use `--timestamps` with inline JSON or `@file` to supply the API timestamp map instead.
 
-Existing `screenshot_id` values are sent as-is. On a live import, new screenshots are uploaded first; `--dry-run` prints the import request without uploading them or sending the import POST. Read-only lookups still run. An existing name and iteration returns HTTP 409; invalid configuration or history returns HTTP 422. Holdouts, events, and metric results cannot be imported.
+Deactivated owners and archived switchback clusters are found on import, since the history may predate them. `holdout_participation` is ignored on import, with a warning. Existing `screenshot_id` values are sent as-is. On a live import, new screenshots are uploaded first; `--dry-run` prints the import request without uploading them or sending the import POST. Read-only lookups still run. An existing name and iteration returns HTTP 409; invalid configuration or history returns HTTP 422. Holdouts, events, and metric results cannot be imported.
 
 ### Experiment design fields
 

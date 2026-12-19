@@ -144,4 +144,37 @@ holdout_participation:
       { holdout_experiment_id: 12, mode: 'in' },
     ]);
   });
+
+  it('includes deactivated owners and archived clusters only when building for an import', async () => {
+    const md = `---
+name: sb
+owners: [ann@example.com]
+randomization_type: switchback
+switchback_cluster: Store
+switchback_period: 6h
+switchback_duration: 144h
+switchback_burn_in: 30m
+---
+`;
+    const client = stubClient();
+    await buildPayloadFromTemplate(client as unknown as APIClient, parseExperimentMarkdown(md));
+    expect(client.listUsers).toHaveBeenCalledWith({ search: 'ann@example.com' });
+    expect(client.listSwitchbackClusters).toHaveBeenCalledWith({ search: 'Store' });
+
+    const importClient = stubClient();
+    await buildPayloadFromTemplate(
+      importClient as unknown as APIClient,
+      parseExperimentMarkdown(md),
+      'test',
+      { forImport: true }
+    );
+    expect(importClient.listUsers).toHaveBeenCalledWith({
+      search: 'ann@example.com',
+      includeArchived: true,
+    });
+    expect(importClient.listSwitchbackClusters).toHaveBeenCalledWith({
+      search: 'Store',
+      archived: true,
+    });
+  });
 });

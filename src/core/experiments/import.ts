@@ -11,6 +11,7 @@ import {
   type ImportTimestamps,
 } from '../../api-client/payload/import-timestamps.js';
 import { assertImportableType, toImportBody } from '../../api-client/payload/import-body.js';
+import { timelineSectionWarnings } from '../../api-client/template/timeline.js';
 import { resolveBySearch } from '../../api-client/payload/search-resolver.js';
 import { resolveByName } from '../../api-client/payload/resolver.js';
 
@@ -79,13 +80,15 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
           'Datasource'
         ).id;
   // Holdout participation is not part of the import contract; don't resolve it.
-  const { holdout_participation: _participation, ...configuration } = template;
-  const { payload, warnings: createWarnings } = await buildPayloadFromTemplate(
-    client,
-    configuration,
-    type,
-    { forImport: true }
-  );
+  const { holdout_participation: participation, ...configuration } = template;
+  if (participation !== undefined && participation.length > 0) {
+    warnings.push('holdout_participation is not supported by experiments import and is ignored');
+  }
+  const {
+    payload,
+    warnings: createWarnings,
+    customSectionTitles,
+  } = await buildPayloadFromTemplate(client, configuration, type, { forImport: true });
   return {
     ...toImportBody(payload, {
       timestamps,
@@ -96,7 +99,11 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
       datasourceId,
       state: params.state,
     }),
-    warnings: [...warnings, ...createWarnings],
+    warnings: [
+      ...warnings,
+      ...createWarnings,
+      ...timelineSectionWarnings(template.timeline ?? [], customSectionTitles ?? []),
+    ],
   };
 }
 

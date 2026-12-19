@@ -27,6 +27,10 @@ export interface ImportTimestamps {
 export const MAX_IMPORT_COMMENTS = 100;
 export const DEFAULT_STOP_REASON = 'operational_decision';
 const ONE_HOUR_MS = 60 * 60 * 1000;
+// Clamped comment times stay this far before now so a CLI clock slightly ahead
+// of the server's does not produce a "future" timestamp (create_experiment
+// uses the same margin). Lifecycle times inside it are rejected.
+export const CLOCK_SKEW_MARGIN_MS = 2 * 60 * 1000;
 
 export interface BuildImportTimestampsOptions {
   resolveUser: (ref: string) => number;
@@ -51,7 +55,7 @@ export function buildImportTimestamps(
 ): { timestamps: ImportTimestamps; warnings: string[] } {
   if (entries.length === 0) throw new Error('Timeline has no entries');
   const warnings: string[] = [];
-  const latestMs = opts.now.getTime();
+  const latestMs = opts.now.getTime() - CLOCK_SKEW_MARGIN_MS;
   const userOf = (entry: TimelineEntry) =>
     entry.user ? opts.resolveUser(entry.user) : opts.defaultUserId;
   const stamp = (entry: TimelineEntry, ms: number): ImportStamp => ({
@@ -69,7 +73,8 @@ export function buildImportTimestamps(
     const ms = Date.parse(entry.time);
     if (ms > latestMs) {
       throw new Error(
-        `Timeline ${entry.action} at ${entry.time} is in the future; the import only accepts past history`
+        `Timeline ${entry.action} at ${entry.time} is in the future (or less than 2 minutes ago); ` +
+          'the import only accepts past history'
       );
     }
     const base = stamp(entry, ms);
@@ -112,16 +117,50 @@ export function buildImportTimestamps(
   }
   // Array.prototype.sort is stable, so same-time comments keep template order.
   commentEntries.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  // Ids are known up front so a reply written before its parent can be told
+  // apart from a reply to an id that does not exist.
+  const allIds = new Set(commentEntries.map((e) => e.id).filter(Boolean));
+  // A reply that sorts before its parent waits until the parent is placed,
+  // then goes right after it at the parent's time.
+  const waiting = new Map<string, TimelineEntry[]>();
+  const ordered: TimelineEntry[] = [];
+  const place = (entry: TimelineEntry) => {
+    ordered.push(entry);
+    const replies = entry.id ? waiting.get(entry.id) : undefined;
+    if (replies) {
+      waiting.delete(entry.id!);
+      for (const reply of replies) place(reply);
+    }
+  };
+  const placedIds = new Set<string>();
+  for (const entry of commentEntries) {
+    const parent = entry.reply_to;
+    if (parent && allIds.has(parent) && !placedIds.has(parent) && parent !== entry.id) {
+      warnings.push(
+        `Timeline comment at ${entry.time} replies to "${parent}" but precedes it; importing it right after its parent`
+      );
+      const list = waiting.get(parent) ?? [];
+      list.push(entry);
+      waiting.set(parent, list);
+      continue;
+    }
+    const before = ordered.length;
+    place(entry);
+    for (const placed of ordered.slice(before)) if (placed.id) placedIds.add(placed.id);
+  }
+  // Replies in a cycle (a replies to b, b to a) never get a parent; import them
+  // in time order as top-level comments.
+  for (const replies of waiting.values()) ordered.push(...replies);
 
   const comments: ImportComment[] = [];
   const indexById = new Map<string, number>();
   const rootById = new Map<string, string>();
-  for (const entry of commentEntries) {
+  for (const entry of ordered) {
     const written = Date.parse(entry.time);
     let ms = Math.max(createdMs, Math.min(written, latestMs));
     if (ms !== written) {
       warnings.push(
-        `Timeline comment at ${entry.time} moved to ${new Date(ms).toISOString()} to stay between create and now`
+        `Timeline comment at ${entry.time} moved to ${new Date(ms).toISOString()} to stay between create and 2 minutes before now`
       );
     }
     const comment: ImportComment = { ...stamp(entry, ms), note: entry.note! };

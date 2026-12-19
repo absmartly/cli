@@ -2,7 +2,22 @@ import { splitFrontmatter } from './frontmatter.js';
 import { looksLikeTimeline, parseTimeline, type TimelineEntry } from './timeline.js';
 
 export const TIMELINE_SECTION = 'Timeline';
-const TIMELINE_TERMINATORS = new Set(['## Variants', '## Audience']);
+// Sections the parser or the generated template always uses. A timeline ends
+// at any of them; other `## ` lines stay inside comment notes. Custom section
+// titles come from the API, so experiments import checks those (see
+// timelineSectionWarnings).
+export const KNOWN_BODY_SECTIONS = [
+  'Variants',
+  'Audience',
+  'Description',
+  'Basic Info',
+  'Runtime',
+  'Traffic',
+  'Unit & Application',
+  'Metrics',
+  'Custom Fields',
+];
+const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
 import {
   findJsonFenceBody,
   matchCustomFields,
@@ -123,7 +138,7 @@ export function parseExperimentMarkdown(
     // A `## Timeline` whose body starts with an action heading is the import
     // timeline (a custom section titled Timeline holds `### <field>` instead).
     // Comment notes may hold their own `##` headings, so it runs until the
-    // next Variants or Audience section, or the end of the template.
+    // next known section (KNOWN_BODY_SECTIONS) or the end of the template.
     if (line.trim() === `## ${TIMELINE_SECTION}` && looksLikeTimeline(lines.slice(index + 1))) {
       const end = lines.findIndex((next, i) => i > index && TIMELINE_TERMINATORS.has(next.trim()));
       const stop = end === -1 ? lines.length : end;

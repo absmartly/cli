@@ -309,6 +309,7 @@ export interface CustomSectionField {
   custom_section?: {
     type?: string;
     archived?: boolean;
+    title?: string;
   };
 }
 

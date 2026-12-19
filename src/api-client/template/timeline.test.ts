@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTimeline, isFullTimestamp } from './timeline.js';
+import { parseTimeline, isFullTimestamp, timelineSectionWarnings } from './timeline.js';
 import { parseExperimentMarkdown } from './parser.js';
 
 const README_EXAMPLE = `
@@ -248,5 +248,49 @@ Q3
 `);
     expect(template.timeline).toBeUndefined();
     expect(template.custom_fields).toEqual({ 'Launch window': 'Q3' });
+  });
+
+  it('ends the timeline at a following Description section', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2024-03-01T09:00:00Z
+
+### comment
+time: 2024-03-02T09:00:00Z
+## Results
+Up 3%.
+
+## Description
+
+### Hypothesis
+
+My hypothesis text
+`);
+    expect(template.timeline).toEqual([
+      { action: 'create', time: '2024-03-01T09:00:00Z' },
+      { action: 'comment', time: '2024-03-02T09:00:00Z', note: '## Results\nUp 3%.' },
+    ]);
+    expect(template.custom_fields).toEqual({ Hypothesis: 'My hypothesis text' });
+  });
+});
+
+describe('timelineSectionWarnings', () => {
+  it('warns about a custom section title inside a note, ignoring other headings', () => {
+    const entries = parseTimeline(`
+### comment
+time: 2024-03-02T09:00:00Z
+## Results
+## JIRA
+### JIRA URL
+https://example.com
+`);
+    expect(timelineSectionWarnings(entries, ['jira', 'Description'])).toEqual([
+      '"## JIRA" inside the timeline comment at 2024-03-02T09:00:00Z is read as note text; move that section above ## Timeline',
+    ]);
   });
 });

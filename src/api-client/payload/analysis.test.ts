@@ -144,6 +144,17 @@ describe('withAnalysisReset', () => {
     });
   });
 
+  it('clears a stored MDE when the payload carries a GST max duration but no MDE', () => {
+    const stored = { analysis_type: 'group_sequential', minimum_detectable_effect: '5' };
+    const payload = withAnalysisReset({
+      analysis_type: 'group_sequential',
+      group_sequential_max_duration_interval: '6w',
+    });
+    const merged = { ...stored, ...payload };
+    expect(merged.minimum_detectable_effect).toBeNull();
+    expect(merged.group_sequential_max_duration_interval).toBe('6w');
+  });
+
   it('leaves payloads without an analysis type unchanged', () => {
     expect(withAnalysisReset({ name: 'x' })).toEqual({ name: 'x' });
   });

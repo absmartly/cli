@@ -16,7 +16,7 @@ export interface ResolverContext {
     type: string;
     default_value?: string;
     archived?: boolean;
-    custom_section?: { type?: string; archived?: boolean };
+    custom_section?: { type?: string; archived?: boolean; title?: string };
   }>;
 }
 

@@ -160,3 +160,28 @@ export function looksLikeTimeline(lines: string[]): boolean {
   const first = lines.find((line) => line.trim() !== '');
   return first !== undefined && actionOf(first) !== undefined;
 }
+
+/**
+ * Warnings for `## <title>` lines inside timeline notes that match a custom
+ * section title: the timeline runs to the next known section, so a custom
+ * section written after it is read as comment text.
+ */
+export function timelineSectionWarnings(
+  entries: TimelineEntry[],
+  sectionTitles: string[]
+): string[] {
+  const titles = new Set(sectionTitles.map((t) => t.trim().toLowerCase()).filter(Boolean));
+  const warnings: string[] = [];
+  for (const entry of entries) {
+    for (const line of (entry.note ?? '').split('\n')) {
+      const match = /^##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
+      if (match && titles.has(match[1]!.toLowerCase())) {
+        warnings.push(
+          `"## ${match[1]}" inside the timeline ${entry.action} at ${entry.time} is read as note text; ` +
+            'move that section above ## Timeline'
+        );
+      }
+    }
+  }
+  return warnings;
+}

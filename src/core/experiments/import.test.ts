@@ -97,4 +97,37 @@ describe('historical experiment import', () => {
       })
     );
   });
+
+  it('warns that holdout_participation is ignored', async () => {
+    const { client } = stub();
+    const request = await buildImportRequest(client, {
+      template: { ...template, holdout_participation: ['Global:out'] },
+    });
+    expect(request.warnings).toContain(
+      'holdout_participation is not supported by experiments import and is ignored'
+    );
+    expect(request.body).not.toHaveProperty('holdout_participation');
+  });
+
+  it('warns when a custom section is written inside the timeline', async () => {
+    const { client, mock } = stub();
+    mock.listCustomSectionFields.mockResolvedValue([
+      { id: 1, title: 'JIRA URL', type: 'text', custom_section: { type: 'test', title: 'JIRA' } },
+    ]);
+    const withJira = parseExperimentMarkdown(`---
+name: exp
+---
+## Timeline
+### create
+time: 2020-01-01T09:00:00Z
+user: 7
+## JIRA
+### JIRA URL
+https://example.com
+`);
+    const request = await buildImportRequest(client, { template: withJira });
+    expect(request.warnings).toContain(
+      '"## JIRA" inside the timeline create at 2020-01-01T09:00:00Z is read as note text; move that section above ## Timeline'
+    );
+  });
 });

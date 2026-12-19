@@ -154,11 +154,11 @@ describe('buildImportTimestamps', () => {
     );
     expect(timestamps.comment![0]!.at).toBe('2024-03-01T09:00:00.000Z');
     expect(warnings).toEqual([
-      'Timeline comment at 2024-02-01T09:00:00Z moved to 2024-03-01T09:00:00.000Z to stay between create and now',
+      'Timeline comment at 2024-02-01T09:00:00Z moved to 2024-03-01T09:00:00.000Z to stay between create and 2 minutes before now',
     ]);
   });
 
-  it('clamps future comments to now', () => {
+  it('clamps future comments to two minutes before now (clock skew margin)', () => {
     const { timestamps } = buildImportTimestamps(
       [
         { action: 'create', time: '2024-03-01T09:00:00Z' },
@@ -166,7 +166,56 @@ describe('buildImportTimestamps', () => {
       ],
       opts
     );
-    expect(timestamps.comment![0]!.at).toBe('2024-06-01T00:00:00.000Z');
+    expect(timestamps.comment![0]!.at).toBe('2024-05-31T23:58:00.000Z');
+  });
+
+  it('places a reply written before its parent right after the parent, with a warning', () => {
+    const { timestamps, warnings } = buildImportTimestamps(
+      [
+        { action: 'create', time: '2024-03-01T09:00:00Z' },
+        { action: 'comment', time: '2024-03-02T09:00:00Z', reply_to: 'a', note: 'early reply' },
+        { action: 'comment', time: '2024-03-03T09:00:00Z', note: 'other' },
+        { action: 'comment', time: '2024-03-04T09:00:00Z', id: 'a', note: 'parent' },
+      ],
+      opts
+    );
+    expect(timestamps.comment!.map((c) => [c.note, c.reply_to, c.at])).toEqual([
+      ['other', undefined, '2024-03-03T09:00:00.000Z'],
+      ['parent', undefined, '2024-03-04T09:00:00.000Z'],
+      ['early reply', 1, '2024-03-04T09:00:00.000Z'],
+    ]);
+    expect(warnings).toEqual([
+      'Timeline comment at 2024-03-02T09:00:00Z replies to "a" but precedes it; importing it right after its parent',
+    ]);
+  });
+
+  it('places a chain of early replies after their parents', () => {
+    const { timestamps } = buildImportTimestamps(
+      [
+        { action: 'create', time: '2024-03-01T09:00:00Z' },
+        { action: 'comment', time: '2024-03-02T09:00:00Z', id: 'c', reply_to: 'b', note: 'C' },
+        { action: 'comment', time: '2024-03-03T09:00:00Z', id: 'b', reply_to: 'a', note: 'B' },
+        { action: 'comment', time: '2024-03-04T09:00:00Z', id: 'a', note: 'A' },
+      ],
+      opts
+    );
+    expect(timestamps.comment!.map((c) => [c.note, c.reply_to])).toEqual([
+      ['A', undefined],
+      ['B', 0],
+      ['C', 0],
+    ]);
+  });
+
+  it('rejects a lifecycle time inside the clock skew margin', () => {
+    expect(() =>
+      buildImportTimestamps(
+        [
+          { action: 'create', time: '2024-03-01T09:00:00Z' },
+          { action: 'start', time: '2024-05-31T23:59:00Z' },
+        ],
+        opts
+      )
+    ).toThrow(/is in the future \(or less than 2 minutes ago\)/);
   });
 
   it('skips blank comments with a warning', () => {

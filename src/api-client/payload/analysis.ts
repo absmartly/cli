@@ -157,6 +157,15 @@ export function withAnalysisReset(payload: Record<string, unknown>): Record<stri
   ) {
     reset.group_sequential_max_duration_interval = null;
   }
+  // The reverse: a max duration (explicit or the builder's 6w default) with no
+  // MDE in the payload must not meet a stored MDE in the merge.
+  if (
+    analysisType === 'group_sequential' &&
+    payload.group_sequential_max_duration_interval != null &&
+    payload.minimum_detectable_effect === undefined
+  ) {
+    reset.minimum_detectable_effect = null;
+  }
   return { ...reset, ...payload };
 }
 

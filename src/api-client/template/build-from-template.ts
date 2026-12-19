@@ -55,15 +55,22 @@ export async function buildPayloadFromTemplate(
         )
       : Promise.resolve([]),
     ownerRefs.length > 0
-      ? resolveBySearch(ownerRefs, (ref) => client.listUsers({ search: ref }), {
-          maxSearches: MAX_TEMPLATE_SEARCHES,
-        })
+      ? resolveBySearch(
+          ownerRefs,
+          // Historical owners may have been deactivated since.
+          (ref) =>
+            client.listUsers({ search: ref, ...(options.forImport && { includeArchived: true }) }),
+          {
+            maxSearches: MAX_TEMPLATE_SEARCHES,
+          }
+        )
       : Promise.resolve([]),
     template.teams?.length ? client.listTeams() : Promise.resolve([]),
     template.tags?.length ? client.listExperimentTags() : Promise.resolve([]),
     template.randomization_type === 'switchback' && template.switchback_cluster != null
       ? resolveBySearch([String(template.switchback_cluster)], (search) =>
-          client.listSwitchbackClusters({ search })
+          // Closed history may reference a since-archived cluster.
+          client.listSwitchbackClusters({ search, ...(options.forImport && { archived: true }) })
         )
       : Promise.resolve([]),
     resolveHoldoutIds(participation, (search) => client.searchHoldouts(search)),
