@@ -227,7 +227,11 @@ const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
  * Applies one `## ` body section to the template. Returns whether it set
  * anything; a section that sets nothing has its text ignored.
  */
-function applySection(template: ExperimentTemplate, sectionName: string, sectionContent: string) {
+function applySection(
+  template: ExperimentTemplate,
+  sectionName: string,
+  sectionContent: string
+): boolean {
   if (sectionName === 'Variants' && sectionContent.includes('###')) {
     template.variants = parseVariants(sectionContent);
     return template.variants.length > 0;
