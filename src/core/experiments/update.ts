@@ -68,10 +68,14 @@ export async function buildUpdateChanges(
     if (params.analysisType === 'group_sequential') {
       const stored = await client.getExperiment(params.experimentId);
       if (stored.analysis_type !== 'group_sequential') {
-        Object.assign(
-          changes,
-          groupSequentialDefaultsFor(stored as Record<string, unknown>, changes)
-        );
+        const defaults = groupSequentialDefaultsFor(stored as Record<string, unknown>, changes);
+        Object.assign(changes, defaults);
+        // The backend rejects an MDE together with a max duration, so a
+        // default max duration clears any MDE set since the read (as the
+        // template path does in withAnalysisReset).
+        if (defaults.group_sequential_max_duration_interval !== undefined) {
+          changes.minimum_detectable_effect = null;
+        }
       }
     }
   }

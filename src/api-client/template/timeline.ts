@@ -39,6 +39,40 @@ const FULL_TIMESTAMP =
 const ACTION_HEADING = /^###[^\S\n]+(\w+)[^\S\n]*$/;
 const METADATA_LINE = /^(\w+):[^\S\n]*(.*)$/;
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Marks the lines inside a fenced code block (``` or ~~~), delimiters
+ * included, so headings in code examples are not read as structure. A fence
+ * with no closing line marks nothing: a stray fence must not swallow the rest
+ * of the template.
+ */
+export function fencedLines(lines: string[]): boolean[] {
+  const fenced: boolean[] = new Array<boolean>(lines.length).fill(false);
+  // Shortest fence of each character already found to have no closing line;
+  // a later fence at least as long has none either, so it is not searched
+  // again (which keeps many unclosed fences linear).
+  const unclosed: Record<string, number> = { '`': Infinity, '~': Infinity };
+  for (let index = 0; index < lines.length; index++) {
+    const match = FENCE_OPEN.exec(lines[index]!);
+    if (!match) continue;
+    const fence = match[1]!;
+    // A backtick fence's info string cannot contain a backtick (that is inline code).
+    if (fence[0] === '`' && lines[index]!.slice(match[0].length).includes('`')) continue;
+    if (fence.length >= unclosed[fence[0]!]!) continue;
+    const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[^\\S\\n]*$`);
+    let end = index + 1;
+    while (end < lines.length && !close.test(lines[end]!)) end++;
+    if (end === lines.length) {
+      unclosed[fence[0]!] = fence.length;
+      continue;
+    }
+    for (let i = index; i <= end; i++) fenced[i] = true;
+    index = end;
+  }
+  return fenced;
+}
+
 /** True for a real calendar date-time in the import endpoint's strict format. */
 export function isFullTimestamp(value: string): boolean {
   const match = FULL_TIMESTAMP.exec(value.trim());
@@ -123,8 +157,9 @@ export function parseTimeline(content: string): TimelineEntry[] {
   };
 
   const lines = content.split('\n');
+  const fenced = fencedLines(lines);
   for (const [index, line] of lines.entries()) {
-    const action = actionOf(line);
+    const action = fenced[index] ? undefined : actionOf(line);
     // Inside an entry, an action-named heading only starts a new entry when
     // its metadata has a time; otherwise it is a heading in the note text.
     if (action && (!current || startsWithTime(lines, index + 1))) {
@@ -159,9 +194,14 @@ function startsWithTime(lines: string[], from: number): boolean {
  * True when a timeline entry (an action heading with a `time:` line) starts
  * in `lines[from, to)`.
  */
-export function timelineEntryBetween(lines: string[], from: number, to: number): boolean {
+export function timelineEntryBetween(
+  lines: string[],
+  from: number,
+  to: number,
+  fenced: boolean[] = fencedLines(lines)
+): boolean {
   for (let index = from; index < to; index++) {
-    if (actionOf(lines[index]!) && startsWithTime(lines, index + 1)) return true;
+    if (!fenced[index] && actionOf(lines[index]!) && startsWithTime(lines, index + 1)) return true;
   }
   return false;
 }
@@ -185,7 +225,10 @@ export function timelineSectionWarnings(
   const titles = new Set(sectionTitles.map((t) => t.trim().toLowerCase()).filter(Boolean));
   const warnings: string[] = [];
   for (const entry of entries) {
-    for (const line of (entry.note ?? '').split('\n')) {
+    const lines = (entry.note ?? '').split('\n');
+    const fenced = fencedLines(lines);
+    for (const [index, line] of lines.entries()) {
+      if (fenced[index]) continue;
       const match = /^##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
       if (match && titles.has(match[1]!.toLowerCase())) {
         warnings.push(

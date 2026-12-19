@@ -169,6 +169,15 @@ describe('buildImportTimestamps', () => {
     expect(timestamps.comment![0]!.at).toBe('2024-05-31T23:58:00.000Z');
   });
 
+  it('synthesises create in the past when the only entry is a future comment', () => {
+    const { timestamps } = buildImportTimestamps(
+      [{ action: 'comment', time: '2030-01-01T00:00:00Z', note: 'later' }],
+      opts
+    );
+    expect(timestamps.create.at).toBe('2024-05-31T22:58:00.000Z');
+    expect(timestamps.comment![0]!.at).toBe('2024-05-31T23:58:00.000Z');
+  });
+
   it('places a reply written before its parent right after the parent, with a warning', () => {
     const { timestamps, warnings } = buildImportTimestamps(
       [

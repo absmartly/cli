@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { parseTimeline, isFullTimestamp, timelineSectionWarnings } from './timeline.js';
+import {
+  fencedLines,
+  parseTimeline,
+  isFullTimestamp,
+  timelineSectionWarnings,
+} from './timeline.js';
 import { parseExperimentMarkdown } from './parser.js';
 
 const README_EXAMPLE = `
@@ -480,5 +485,95 @@ name: b
     ]);
     expect(template.custom_fields).toEqual({ 'JIRA URL': 'https://x' });
     expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  });
+});
+
+describe('fenced code inside timeline notes', () => {
+  it('keeps a fenced example with an action heading and time in the note', () => {
+    for (const fence of ['```', '~~~']) {
+      const entries = parseTimeline(`
+### comment
+time: 2024-03-02T09:00:00Z
+Example:
+
+${fence}markdown
+### stop
+time: 2020-01-03T09:00:00Z
+${fence}
+
+### start
+time: 2024-03-03T09:00:00Z
+`);
+      expect(entries.map((e) => e.action)).toEqual(['comment', 'start']);
+      expect(entries[0]!.note).toContain('### stop');
+    }
+  });
+
+  it('keeps fenced section headings in the note when the timeline ends', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### comment
+time: 2020-01-02T09:00:00Z
+Example:
+
+\`\`\`
+## Variants
+### stop
+time: 2020-01-03T09:00:00Z
+\`\`\`
+
+## Description
+
+### Hypothesis
+
+It helps.
+`);
+    expect(template.timeline).toEqual([
+      {
+        action: 'comment',
+        time: '2020-01-02T09:00:00Z',
+        note: 'Example:\n\n\`\`\`\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
+      },
+    ]);
+    expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
+  });
+
+  it('does not warn about section titles inside fenced code', () => {
+    const entries = parseTimeline(`
+### comment
+time: 2024-03-02T09:00:00Z
+\`\`\`
+## JIRA
+\`\`\`
+`);
+    expect(timelineSectionWarnings(entries, ['jira'])).toEqual([]);
+  });
+
+  it('still starts an entry at an unfenced action after an unclosed fence', () => {
+    const entries = parseTimeline(`
+### comment
+time: 2024-03-02T09:00:00Z
+\`\`\`
+
+### stop
+time: 2024-03-03T09:00:00Z
+`);
+    expect(entries.map((e) => e.action)).toEqual(['comment', 'stop']);
+  });
+
+  it('marks only closed fences', () => {
+    expect(fencedLines(['a', '```js', '### stop', '```', 'b', '~~~', 'c'])).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 });

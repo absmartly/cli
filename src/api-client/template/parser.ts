@@ -1,5 +1,6 @@
 import { splitFrontmatter } from './frontmatter.js';
 import {
+  fencedLines,
   looksLikeTimeline,
   parseTimeline,
   timelineEntryBetween,
@@ -25,27 +26,33 @@ export const KNOWN_BODY_SECTIONS = [
 ];
 const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
 
-const isTerminator = (lines: string[], i: number) => TIMELINE_TERMINATORS.has(lines[i]!.trim());
+// `fenced` (from fencedLines) marks lines in fenced code, whose headings are
+// note or section text rather than structure.
+const isTerminator = (lines: string[], fenced: boolean[], i: number) =>
+  !fenced[i] && TIMELINE_TERMINATORS.has(lines[i]!.trim());
+
+const isHeading = (lines: string[], fenced: boolean[], i: number) =>
+  !fenced[i] && lines[i]!.startsWith('## ');
 
 /** Index of the next known section heading at or after `from` (or lines.length). */
-function nextTerminator(lines: string[], from: number): number {
+function nextTerminator(lines: string[], fenced: boolean[], from: number): number {
   let index = from;
-  while (index < lines.length && !isTerminator(lines, index)) index++;
+  while (index < lines.length && !isTerminator(lines, fenced, index)) index++;
   return index;
 }
 
 /** Index of the next `## ` heading at or after `from` (or lines.length). */
-function nextHeading(lines: string[], from: number): number {
+function nextHeading(lines: string[], fenced: boolean[], from: number): number {
   let index = from;
-  while (index < lines.length && !lines[index]!.startsWith('## ')) index++;
+  while (index < lines.length && !isHeading(lines, fenced, index)) index++;
   return index;
 }
 
 /** Index of the line that ends a timeline starting at `from` (or lines.length). */
-function timelineEnd(lines: string[], from: number): number {
-  for (let index = nextTerminator(lines, from); index < lines.length; ) {
-    const next = nextTerminator(lines, index + 1);
-    if (!timelineEntryBetween(lines, index + 1, next)) return index;
+function timelineEnd(lines: string[], fenced: boolean[], from: number): number {
+  for (let index = nextTerminator(lines, fenced, from); index < lines.length; ) {
+    const next = nextTerminator(lines, fenced, index + 1);
+    if (!timelineEntryBetween(lines, index + 1, next, fenced)) return index;
     index = next;
   }
   return lines.length;
@@ -136,9 +143,19 @@ export interface ExperimentTemplate {
  */
 export const MAX_TEMPLATE_LENGTH = 10 * 1024 * 1024;
 
+export interface ParseTemplateOptions {
+  ignoreTimeline?: boolean;
+  /** An explicit type (e.g. --type); it wins over the file's own type. */
+  type?: string | undefined;
+  /** Type used when neither `type` nor the file sets one (default test). */
+  defaultType?: string | undefined;
+  /** Collects a warning when `type` overrides a different type in the file. */
+  warnings?: string[] | undefined;
+}
+
 export function parseExperimentMarkdown(
   content: string,
-  options: { ignoreTimeline?: boolean } = {}
+  options: ParseTemplateOptions = {}
 ): ExperimentTemplate {
   if (content.length > MAX_TEMPLATE_LENGTH) {
     throw new Error(
@@ -159,7 +176,6 @@ export function parseExperimentMarkdown(
   }
 
   const template: ExperimentTemplate = {
-    type: 'test',
     percentages: '50/50',
     variants: [],
     custom_fields: {},
@@ -168,6 +184,7 @@ export function parseExperimentMarkdown(
   const sections: Record<string, string> = {};
   let currentSection = '';
   const lines = markdownContent.split('\n');
+  const fenced = fencedLines(lines);
   let timelineContent: string | undefined;
 
   for (let index = 0; index < lines.length; index++) {
@@ -176,20 +193,24 @@ export function parseExperimentMarkdown(
     // timeline (a custom section titled Timeline holds `### <field>` instead).
     // Comment notes may hold their own `##` headings, so it runs until a
     // known section (KNOWN_BODY_SECTIONS) with no timeline entry after it.
-    if (line.trim() === `## ${TIMELINE_SECTION}` && looksLikeTimeline(lines.slice(index + 1))) {
-      let stop = timelineEnd(lines, index + 1);
+    if (
+      !fenced[index] &&
+      line.trim() === `## ${TIMELINE_SECTION}` &&
+      looksLikeTimeline(lines.slice(index + 1))
+    ) {
+      let stop = timelineEnd(lines, fenced, index + 1);
       // A known heading that would leave the last comment empty (its text then
       // lost) and that sets no template field is that comment's text instead.
       // It runs only to the next `## ` heading of any kind, so a custom section
       // after it stays a custom section.
       if (
         stop < lines.length &&
-        !sectionIsUsed(lines, stop) &&
+        !sectionIsUsed(lines, fenced, stop) &&
         lastCommentIsEmpty(lines, index + 1, stop)
       ) {
-        stop = nextHeading(lines, stop + 1);
+        stop = nextHeading(lines, fenced, stop + 1);
       }
-      if (stop < lines.length && !sectionIsUsed(lines, stop)) {
+      if (stop < lines.length && !sectionIsUsed(lines, fenced, stop)) {
         template.timeline_end_section = lines[stop]!.trim().slice(3);
       }
       timelineContent = lines.slice(index + 1, stop).join('\n');
@@ -197,7 +218,7 @@ export function parseExperimentMarkdown(
       index = stop - 1;
       continue;
     }
-    if (line.startsWith('## ')) {
+    if (isHeading(lines, fenced, index)) {
       currentSection = line.replace('## ', '').trim();
       sections[currentSection] = '';
       continue;
@@ -218,6 +239,14 @@ export function parseExperimentMarkdown(
   for (const [sectionName, sectionContent] of Object.entries(sections)) {
     applySection(template, sectionName, sectionContent);
   }
+
+  const fileType = template.type;
+  if (options.type !== undefined && fileType !== undefined && fileType !== options.type) {
+    options.warnings?.push(
+      `The template sets type "${fileType}"; using "${options.type}" from --type instead`
+    );
+  }
+  template.type = options.type ?? fileType ?? options.defaultType ?? 'test';
 
   if (timelineContent !== undefined && !options.ignoreTimeline) {
     template.timeline = parseTimeline(timelineContent);
@@ -290,9 +319,8 @@ function applySection(
 }
 
 /** True when the `## ` section starting at `lines[start]` would set any template field. */
-function sectionIsUsed(lines: string[], start: number): boolean {
-  let end = start + 1;
-  while (end < lines.length && !lines[end]!.startsWith('## ')) end++;
+function sectionIsUsed(lines: string[], fenced: boolean[], start: number): boolean {
+  const end = nextHeading(lines, fenced, start + 1);
   const scratch: ExperimentTemplate = { custom_fields: {} };
   const content = lines.slice(start + 1, end).join('\n') + '\n';
   return applySection(scratch, lines[start]!.replace('## ', '').trim(), content);

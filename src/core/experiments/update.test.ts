@@ -141,6 +141,20 @@ describe('update', () => {
       expect(changes).not.toHaveProperty('group_sequential_max_duration_interval');
     });
 
+    it('clears the MDE when it adds the default max duration', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'fixed_horizon',
+        minimum_detectable_effect: null,
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes.group_sequential_max_duration_interval).toBe('6w');
+      expect(changes).toHaveProperty('minimum_detectable_effect', null);
+    });
+
     it('keeps stored settings when the experiment is already group_sequential', async () => {
       mockClient.getExperiment = vi.fn().mockResolvedValue({
         id: 1,

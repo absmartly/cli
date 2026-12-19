@@ -99,6 +99,37 @@ config: {"color":"blue"}
       );
     });
 
+    it('applies --type when the file sets no type', async () => {
+      writeFileSync(
+        tmpFile,
+        `---\nname: holdout-exp\nholdout_type: full\nholdout_percentage: 5\n---\n`,
+        'utf8'
+      );
+
+      await createCommand.parseAsync(['node', 'test', '--from-file', tmpFile, '--type', 'holdout']);
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'holdout-exp', type: 'holdout' })
+      );
+    });
+
+    it('lets --type win over the file type, with a warning', async () => {
+      writeFileSync(
+        tmpFile,
+        `---\nname: holdout-exp\ntype: test\nholdout_type: full\nholdout_percentage: 5\n---\n`,
+        'utf8'
+      );
+
+      await createCommand.parseAsync(['node', 'test', '--from-file', tmpFile, '--type', 'holdout']);
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'holdout' })
+      );
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining('The template sets type "test"; using "holdout" from --type')
+      );
+    });
+
     it('should fetch context for buildExperimentPayload', async () => {
       writeFileSync(tmpFile, `---\nname: ctx-exp\nprimary_metric: clicks\n---\n`, 'utf8');
       mockClient.listMetrics.mockResolvedValue([{ id: 30, name: 'clicks' }]);

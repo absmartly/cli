@@ -104,9 +104,11 @@ export function buildImportTimestamps(
   }
 
   if (!lifecycle.create) {
+    // Future comments are clamped later, so a future earliest entry is
+    // clamped here too; otherwise create (and those comments) stay future.
     const earliest = entries.reduce(
       (min, entry) => Math.min(min, Date.parse(entry.time)),
-      Infinity
+      latestMs
     );
     const at = new Date(earliest - ONE_HOUR_MS).toISOString();
     lifecycle.create = { user_id: opts.defaultUserId, at };

@@ -29,6 +29,7 @@ export const importCommand = new Command('import')
         options.timestamps === undefined ? undefined : parseTimestampsOverride(options.timestamps);
       const template = parseExperimentFile(options.fromFile, {
         ignoreTimeline: timestampsOverride !== undefined,
+        defaultType: getDefaultType(),
       });
       if (options.name !== undefined) template.name = options.name;
       const client = await getAPIClientFromOptions(globalOptions);

@@ -143,9 +143,20 @@ createCommand.action(
     let data: Record<string, unknown>;
     const defaultType: string = options.type ?? getDefaultType();
 
+    const parseWarnings: string[] = [];
+    const parseFile = (path: string) => {
+      const template = parseExperimentFile(path, {
+        type: options.type,
+        defaultType,
+        warnings: parseWarnings,
+      });
+      for (const warning of parseWarnings) console.log(chalk.yellow(`Warning: ${warning}`));
+      return template;
+    };
+
     if (options.interactive) {
       const base = options.fromFile
-        ? parseExperimentFile(options.fromFile)
+        ? parseFile(options.fromFile)
         : { type: defaultType, percentages: '50/50', variants: [], custom_fields: {} };
       const edited = await runInteractiveEditor(client, base, defaultType);
       if (!edited) return;
@@ -155,7 +166,7 @@ createCommand.action(
       }
       data = result.payload;
     } else if (options.fromFile) {
-      const template = parseExperimentFile(options.fromFile);
+      const template = parseFile(options.fromFile);
       const result = await buildPayloadFromTemplate(client, template, defaultType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`⚠ ${warning}`));

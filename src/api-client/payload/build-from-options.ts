@@ -24,6 +24,7 @@ import {
   applyHoldoutFields,
   applyHoldoutParticipation,
   hasHoldoutInput,
+  holdoutArmNames,
   parseHoldoutParticipation,
   resolveHoldoutIds,
   type HoldoutInput,
@@ -93,9 +94,13 @@ export async function buildPayloadFromOptions(
     throw new Error('Switchback experiments need an API client to resolve the cluster');
   }
 
+  // A holdout's arms are fixed by its type, so pick them before mapping
+  // --variant-config: every config given by index is kept.
+  const holdoutArms =
+    input.type === 'holdout' ? holdoutArmNames(input.holdout?.holdoutType) : undefined;
   const variantNames = input.variants
     ? input.variants.split(',').map((n) => n.trim())
-    : [DEFAULT_CONTROL_NAME, DEFAULT_TREATMENT_NAME];
+    : (holdoutArms ?? [DEFAULT_CONTROL_NAME, DEFAULT_TREATMENT_NAME]);
   const variantConfigs: string[] = input.variantConfig || [];
   const variants = variantNames.map((name, index) => ({
     name,

@@ -334,6 +334,13 @@ dash-key: e
       );
     });
 
+    it('many unclosed code fences', () => {
+      expectLinear(
+        parse((n) => '## Foo\n' + '````x\n'.repeat(n)),
+        25_000
+      );
+    });
+
     it('audience json fence with no closing fence', () => {
       expectLinear(
         parse((n) => '## Audience\n```json' + '\n'.repeat(n) + 'x'),

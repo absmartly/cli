@@ -192,6 +192,20 @@ describe('buildPayloadFromOptions', () => {
     ]);
   });
 
+  it('keeps all three --variant-config values for an all_full_on holdout', async () => {
+    const data = await buildPayloadFromOptions({
+      name: 'ho',
+      type: 'holdout',
+      variantConfig: ['{"a":0}', '{"a":1}', '{"a":2}'],
+      holdout: { holdoutType: 'all_full_on', holdoutPercentage: 5 },
+    });
+    expect(data.variants).toEqual([
+      { name: 'held_out', variant: 0, config: '{"a":0}' },
+      { name: 'full_on_only', variant: 1, config: '{"a":1}' },
+      { name: 'normal', variant: 2, config: '{"a":2}' },
+    ]);
+  });
+
   it('rejects --unit-type and --audience on a switchback', async () => {
     await expect(
       buildPayloadFromOptions({

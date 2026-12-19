@@ -11,6 +11,13 @@ const HOLDOUT_ARMS: Record<string, string[]> = {
   full: ['held_out', 'normal'],
   all_full_on: ['held_out', 'full_on_only', 'normal'],
 };
+
+/** Default arm names for a holdout type, or undefined for an unknown type. */
+export function holdoutArmNames(holdoutType: string | undefined): string[] | undefined {
+  const names = HOLDOUT_ARMS[holdoutType ?? ''];
+  return names && [...names];
+}
+
 const HELD_OUT_MIN = 1;
 const HELD_OUT_MAX = 10;
 
