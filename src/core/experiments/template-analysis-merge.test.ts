@@ -62,12 +62,10 @@ describe('template changes over a stored group_sequential experiment with an MDE
     const { changes } = await buildUpdateChanges(client as never, {
       experimentId: 1 as ExperimentId,
       defaultType: 'test',
-      templateContent: template
-        .replace('---\n\n', '')
-        .replace(
-          'analysis_type: group_sequential\n',
-          'analysis_type: group_sequential\nminimum_detectable_effect: "3"\n'
-        ),
+      templateContent: template.replace(
+        'analysis_type: group_sequential\n',
+        'analysis_type: group_sequential\nminimum_detectable_effect: "3"\n'
+      ),
     });
     const body = merged({ group_sequential_max_duration_interval: '8w', ...changes });
     expect(body.minimum_detectable_effect).toBe('3');
