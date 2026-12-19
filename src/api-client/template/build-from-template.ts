@@ -3,6 +3,7 @@ import type { APIClient } from '../api-client.js';
 import {
   buildExperimentPayload,
   templateHoldoutParticipation,
+  type BuildPayloadOptions,
   type BuildPayloadResult,
 } from '../payload/builder.js';
 import { resolveBySearch } from '../payload/search-resolver.js';
@@ -14,7 +15,8 @@ const MAX_TEMPLATE_SEARCHES = 100;
 export async function buildPayloadFromTemplate(
   client: APIClient,
   template: ExperimentTemplate,
-  defaultType = 'test'
+  defaultType = 'test',
+  options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
   const metricNames = [
     template.primary_metric,
@@ -80,6 +82,7 @@ export async function buildPayloadFromTemplate(
       switchbackClusters,
       holdoutIds,
     },
-    defaultType
+    defaultType,
+    options
   );
 }

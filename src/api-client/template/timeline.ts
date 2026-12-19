@@ -1,0 +1,138 @@
+export const TIMELINE_ACTIONS = [
+  'create',
+  'ready',
+  'development',
+  'start',
+  'full_on',
+  'stop',
+  'archive',
+  'unarchive',
+  'comment',
+] as const;
+export type TimelineAction = (typeof TIMELINE_ACTIONS)[number];
+
+export interface TimelineEntry {
+  action: TimelineAction;
+  /** ISO 8601 date-time with an offset, as written in the template. */
+  time: string;
+  user?: string;
+  id?: string;
+  reply_to?: string;
+  full_on_variant?: number;
+  reason?: string;
+  note?: string;
+}
+
+const METADATA_KEYS = new Set([
+  'time',
+  'user',
+  'id',
+  'reply_to',
+  'full_on_variant',
+  'reason',
+  'note',
+]);
+// The import endpoint's own check: a full calendar date, hours and minutes,
+// optional seconds and fraction, and a mandatory Z or offset.
+const FULL_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+const ACTION_HEADING = /^###[^\S\n]+(\w+)[^\S\n]*$/;
+const METADATA_LINE = /^(\w+):[^\S\n]*(.*)$/;
+
+/** True for a real calendar date-time in the import endpoint's strict format. */
+export function isFullTimestamp(value: string): boolean {
+  const match = FULL_TIMESTAMP.exec(value.trim());
+  if (!match) return false;
+  const [year, month, day, hour, minute, second] = match.slice(1).map((p) => Number(p ?? 0));
+  const date = new Date(Date.UTC(year!, month! - 1, day!));
+  return (
+    date.getUTCMonth() === month! - 1 &&
+    date.getUTCDate() === day &&
+    hour! < 24 &&
+    minute! < 60 &&
+    second! < 60
+  );
+}
+
+function actionOf(line: string): TimelineAction | undefined {
+  const match = ACTION_HEADING.exec(line.trim());
+  const name = match?.[1]?.toLowerCase();
+  return (TIMELINE_ACTIONS as readonly string[]).includes(name ?? '')
+    ? (name as TimelineAction)
+    : undefined;
+}
+
+function parseEntry(action: TimelineAction, lines: string[], position: number): TimelineEntry {
+  const label = `timeline entry ${position} (${action})`;
+  const meta: Record<string, string> = {};
+  let index = 0;
+  // Metadata is the run of known `key: value` lines right after the heading;
+  // anything else, including later key: value lines, is note text.
+  for (; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (line.trim() === '') {
+      if (Object.keys(meta).length === 0) continue;
+      break;
+    }
+    const match = METADATA_LINE.exec(line.trim());
+    const key = match?.[1]?.toLowerCase();
+    if (!match || !key || !METADATA_KEYS.has(key)) break;
+    meta[key] = match[2]!.trim();
+  }
+  const body = lines.slice(index).join('\n').trim();
+
+  const time = meta.time;
+  if (!time) throw new Error(`${label}: time is required`);
+  if (!isFullTimestamp(time)) {
+    throw new Error(
+      `${label}: time "${time}" must be an ISO 8601 date-time with Z or an explicit offset ` +
+        '(e.g. 2024-03-01T09:00:00Z)'
+    );
+  }
+
+  const entry: TimelineEntry = { action, time };
+  if (meta.user) entry.user = meta.user;
+  if (meta.id) entry.id = meta.id;
+  if (meta.reply_to) entry.reply_to = meta.reply_to;
+  if (meta.reason) entry.reason = meta.reason;
+  if (meta.full_on_variant !== undefined) {
+    const variant = Number(meta.full_on_variant);
+    if (!Number.isInteger(variant) || variant < 1) {
+      throw new Error(
+        `${label}: full_on_variant must be an integer of at least 1, got "${meta.full_on_variant}"`
+      );
+    }
+    entry.full_on_variant = variant;
+  }
+  const note = [meta.note, body].filter(Boolean).join('\n\n');
+  if (note) entry.note = note;
+  return entry;
+}
+
+/**
+ * Parses the body of a `## Timeline` section: `### <action>` entries, each
+ * with leading `key: value` metadata and free markdown note text.
+ */
+export function parseTimeline(content: string): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  let current: { action: TimelineAction; lines: string[] } | undefined;
+  const flush = () => {
+    if (current) entries.push(parseEntry(current.action, current.lines, entries.length + 1));
+  };
+
+  for (const line of content.split('\n')) {
+    const action = actionOf(line);
+    if (action) {
+      flush();
+      current = { action, lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    } else if (line.trim() !== '') {
+      throw new Error(
+        `The Timeline section must start with an action heading (### ${TIMELINE_ACTIONS.join(', ')})`
+      );
+    }
+  }
+  flush();
+  return entries;
+}

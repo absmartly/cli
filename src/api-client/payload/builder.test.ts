@@ -504,6 +504,32 @@ describe('buildExperimentPayload', () => {
     });
   });
 
+  it('warns that the timeline and import-only keys are ignored by create', async () => {
+    const template = {
+      name: 'exp',
+      timeline: [{ action: 'create', time: '2024-03-01T09:00:00Z' }],
+      iteration: 2,
+      source: 'legacy',
+    } as ExperimentTemplate;
+    const { payload, warnings } = await buildExperimentPayload(template, baseContext);
+    expect(warnings).toEqual([
+      'Template fields timeline, iteration, source are only used by experiments import and are ignored',
+    ]);
+    for (const key of ['timeline', 'iteration', 'source']) expect(payload).not.toHaveProperty(key);
+  });
+
+  it('does not warn about import-only keys when building for an import', async () => {
+    const template = {
+      name: 'exp',
+      timeline: [{ action: 'create', time: '2024-03-01T09:00:00Z' }],
+      seed: '1',
+    } as ExperimentTemplate;
+    const { warnings } = await buildExperimentPayload(template, baseContext, 'test', {
+      forImport: true,
+    });
+    expect(warnings).toEqual([]);
+  });
+
   it('should include minimum_detectable_effect when set', async () => {
     const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5.0' };
     const { payload } = await buildExperimentPayload(template, baseContext);

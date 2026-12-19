@@ -1,4 +1,7 @@
 import { splitFrontmatter } from './frontmatter.js';
+import { parseTimeline, type TimelineEntry } from './timeline.js';
+
+export const TIMELINE_SECTION = 'Timeline';
 import {
   findJsonFenceBody,
   matchCustomFields,
@@ -64,6 +67,12 @@ export interface ExperimentTemplate {
   holdout_restart_automatically?: boolean;
   holdout_inclusion?: string;
   holdout_participation?: string[] | string;
+  timeline?: TimelineEntry[];
+  iteration?: number;
+  source?: string;
+  seed?: string;
+  traffic_seed?: string;
+  datasource?: string;
   note?: string;
 }
 
@@ -103,8 +112,15 @@ export function parseExperimentMarkdown(content: string): ExperimentTemplate {
   const sections: Record<string, string> = {};
   let currentSection = '';
   const lines = markdownContent.split('\n');
+  let timelineContent: string | undefined;
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    // The timeline runs to the end of the template so comment notes can hold
+    // their own markdown headings.
+    if (line.trim() === `## ${TIMELINE_SECTION}`) {
+      timelineContent = lines.slice(index + 1).join('\n');
+      break;
+    }
     if (line.startsWith('## ')) {
       currentSection = line.replace('## ', '').trim();
       sections[currentSection] = '';
@@ -168,6 +184,10 @@ export function parseExperimentMarkdown(content: string): ExperimentTemplate {
         }
       }
     }
+  }
+
+  if (timelineContent !== undefined) {
+    template.timeline = parseTimeline(timelineContent);
   }
 
   if (template.percentage_of_traffic !== undefined) {

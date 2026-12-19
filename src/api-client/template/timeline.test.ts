@@ -1,0 +1,191 @@
+import { describe, it, expect } from 'vitest';
+import { parseTimeline, isFullTimestamp } from './timeline.js';
+import { parseExperimentMarkdown } from './parser.js';
+
+const README_EXAMPLE = `
+### create
+time: 2024-03-01T09:00:00Z
+user: erin@example.com
+**Experiment Draft Created**
+Initial draft description...
+
+### ready
+time: 2024-03-02T09:00:00+01:00
+user: erin@example.com
+
+### development
+time: 2024-03-02T17:00:00Z
+user: Ricardo Silva
+
+### comment
+time: 2024-03-04T09:00:00Z
+user: marcio@example.com
+id: c1
+**Dev Progress Update**
+Frontend complete, backend in progress.
+
+### comment
+time: 2024-03-04T10:00:00Z
+reply_to: c1
+Thanks!
+
+### start
+time: 2024-03-08T09:00:00Z
+user: 7
+note: Launched
+
+### full_on
+time: 2024-03-22T09:00:00Z
+full_on_variant: 1
+
+### stop
+time: 2024-03-29T09:00:00Z
+reason: hypothesis_rejected
+
+### archive
+time: 2024-04-01T09:00:00Z
+
+### unarchive
+time: 2024-04-02T09:00:00Z
+`;
+
+describe('isFullTimestamp', () => {
+  it('accepts Z and explicit offsets, rejects missing offsets and partial dates', () => {
+    expect(isFullTimestamp('2024-03-01T09:00:00Z')).toBe(true);
+    expect(isFullTimestamp('2024-03-01T09:00Z')).toBe(true);
+    expect(isFullTimestamp('2024-03-01T09:00:00.123+05:30')).toBe(true);
+    expect(isFullTimestamp('2024-03-01t09:00:00z')).toBe(true);
+    expect(isFullTimestamp('2024-03-01T09:00:00-0800')).toBe(true);
+    expect(isFullTimestamp('2024-03-01T09:00:00')).toBe(false);
+    expect(isFullTimestamp('2024-03-01')).toBe(false);
+    expect(isFullTimestamp('2024-03T09:00:00Z')).toBe(false);
+    expect(isFullTimestamp('2024-02-30T09:00:00Z')).toBe(false);
+  });
+});
+
+describe('parseTimeline', () => {
+  it('parses every action with its metadata and note', () => {
+    expect(parseTimeline(README_EXAMPLE)).toEqual([
+      {
+        action: 'create',
+        time: '2024-03-01T09:00:00Z',
+        user: 'erin@example.com',
+        note: '**Experiment Draft Created**\nInitial draft description...',
+      },
+      { action: 'ready', time: '2024-03-02T09:00:00+01:00', user: 'erin@example.com' },
+      { action: 'development', time: '2024-03-02T17:00:00Z', user: 'Ricardo Silva' },
+      {
+        action: 'comment',
+        time: '2024-03-04T09:00:00Z',
+        user: 'marcio@example.com',
+        id: 'c1',
+        note: '**Dev Progress Update**\nFrontend complete, backend in progress.',
+      },
+      { action: 'comment', time: '2024-03-04T10:00:00Z', reply_to: 'c1', note: 'Thanks!' },
+      { action: 'start', time: '2024-03-08T09:00:00Z', user: '7', note: 'Launched' },
+      { action: 'full_on', time: '2024-03-22T09:00:00Z', full_on_variant: 1 },
+      { action: 'stop', time: '2024-03-29T09:00:00Z', reason: 'hypothesis_rejected' },
+      { action: 'archive', time: '2024-04-01T09:00:00Z' },
+      { action: 'unarchive', time: '2024-04-02T09:00:00Z' },
+    ]);
+  });
+
+  it('keeps ## and ### headings and key: value lines inside comment text', () => {
+    const entries = parseTimeline(`
+### comment
+time: 2024-03-04T09:00:00Z
+## Results
+### Week 1
+conversion: up 3%
+user: this is text, not metadata
+`);
+    expect(entries).toEqual([
+      {
+        action: 'comment',
+        time: '2024-03-04T09:00:00Z',
+        note: '## Results\n### Week 1\nconversion: up 3%\nuser: this is text, not metadata',
+      },
+    ]);
+  });
+
+  it('joins a note: line with the body text', () => {
+    const [entry] = parseTimeline(`
+### start
+time: 2024-03-08T09:00:00Z
+note: Launched
+
+Details below.
+`);
+    expect(entry!.note).toBe('Launched\n\nDetails below.');
+  });
+
+  it('matches action headings case-insensitively', () => {
+    const [entry] = parseTimeline('### Full_On\ntime: 2024-03-22T09:00:00Z\nfull_on_variant: 2\n');
+    expect(entry).toEqual({ action: 'full_on', time: '2024-03-22T09:00:00Z', full_on_variant: 2 });
+  });
+
+  it('rejects a time without an offset', () => {
+    expect(() => parseTimeline('### create\ntime: 2024-01-01T10:00:00\n')).toThrow(
+      /timeline entry 1 \(create\).*offset/
+    );
+  });
+
+  it('rejects date-only times', () => {
+    expect(() =>
+      parseTimeline('### create\ntime: 2024-01-01T10:00:00Z\n### start\ntime: 2024-01-02\n')
+    ).toThrow(/timeline entry 2 \(start\)/);
+  });
+
+  it('rejects a missing time', () => {
+    expect(() => parseTimeline('### create\nuser: erin@example.com\n')).toThrow(
+      /timeline entry 1 \(create\): time is required/
+    );
+  });
+
+  it('rejects an invalid full_on_variant', () => {
+    expect(() =>
+      parseTimeline('### full_on\ntime: 2024-03-22T09:00:00Z\nfull_on_variant: 0\n')
+    ).toThrow(/full_on_variant must be an integer of at least 1/);
+  });
+
+  it('rejects text before the first entry', () => {
+    expect(() => parseTimeline('stray text\n### create\ntime: 2024-03-22T09:00:00Z\n')).toThrow(
+      /must start with an action heading/
+    );
+  });
+});
+
+describe('parseExperimentMarkdown with a Timeline section', () => {
+  it('reads the timeline and keeps the sections before it', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Description
+
+### Hypothesis
+
+We think so.
+
+## Timeline
+
+### create
+time: 2024-03-01T09:00:00Z
+
+### comment
+time: 2024-03-02T09:00:00Z
+## Not a section
+### Hypothesis
+still a comment
+`);
+    expect(template.custom_fields).toEqual({ Hypothesis: 'We think so.' });
+    expect(template.timeline).toEqual([
+      { action: 'create', time: '2024-03-01T09:00:00Z' },
+      {
+        action: 'comment',
+        time: '2024-03-02T09:00:00Z',
+        note: '## Not a section\n### Hypothesis\nstill a comment',
+      },
+    ]);
+  });
+});

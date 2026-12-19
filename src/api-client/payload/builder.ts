@@ -368,6 +368,21 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'holdout_participation',
 ]);
 
+/** Template keys that only `experiments import` reads. */
+export const IMPORT_ONLY_TEMPLATE_KEYS = [
+  'timeline',
+  'iteration',
+  'source',
+  'seed',
+  'traffic_seed',
+  'datasource',
+] as const;
+
+export interface BuildPayloadOptions {
+  /** Building the create body for an import: import-only keys are expected. */
+  forImport?: boolean;
+}
+
 export interface BuildPayloadResult {
   payload: Record<string, unknown>;
   warnings: string[];
@@ -376,14 +391,25 @@ export interface BuildPayloadResult {
 export async function buildExperimentPayload(
   template: ExperimentTemplate,
   context: ResolverContext,
-  defaultType = 'test'
+  defaultType = 'test',
+  options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
   const warnings: string[] = [];
 
+  const importOnly: readonly string[] = IMPORT_ONLY_TEMPLATE_KEYS;
+  const ignoredImportKeys: string[] = [];
   for (const key of Object.keys(template)) {
-    if (!KNOWN_TEMPLATE_KEYS.has(key) && (template as Record<string, unknown>)[key] !== undefined) {
+    if ((template as Record<string, unknown>)[key] === undefined) continue;
+    if (importOnly.includes(key)) {
+      if (!options.forImport) ignoredImportKeys.push(key);
+    } else if (!KNOWN_TEMPLATE_KEYS.has(key)) {
       warnings.push(`Unknown template field "${key}" will be ignored`);
     }
+  }
+  if (ignoredImportKeys.length > 0) {
+    warnings.push(
+      `Template fields ${ignoredImportKeys.join(', ')} are only used by experiments import and are ignored`
+    );
   }
   const experimentType = template.type ?? defaultType;
   const variants = buildVariants(template);
