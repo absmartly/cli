@@ -10,6 +10,7 @@ import { parseExperimentFile } from '../../lib/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
 import { getDefaultType } from './default-type.js';
+import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { registerCustomFieldOptions, extractCustomFieldValues } from './custom-field-options.js';
 import { buildCreatePayloadFromOptions, createExperiment } from '../../core/experiments/create.js';
 
@@ -89,7 +90,22 @@ export const createCommand = new Command('create')
   .option(
     '--fs-max-duration-interval <interval>',
     'fully sequential max duration interval (e.g. 8w)'
-  );
+  )
+  .option('--randomization-type <type>', 'randomization type (unit, switchback)')
+  .option('--switchback-cluster <name|id>', 'switchback cluster name or ID')
+  .option(
+    '--switchback-cluster-values <values>',
+    'comma-separated cluster values to run on (default: all values)'
+  )
+  .option('--switchback-period <hours>', 'switchback period in whole hours (e.g. 6h)')
+  .option(
+    '--switchback-duration <hours>',
+    'switchback duration in whole hours, a multiple of the period and at least 6 periods (e.g. 144h)'
+  )
+  .option('--switchback-burn-in <duration>', 'burn-in at the start of each period (e.g. 30m)')
+  .option('--switchback-burn-out <duration>', 'burn-out at the end of each period (default 0m)')
+  .option('--switchback-carryover <duration>', 'assumed carryover duration (default: the burn-in)')
+  .option('--switchback-estimand <estimand>', 'estimand (event_weighted, period_weighted)');
 
 registerCustomFieldOptions(createCommand, getDefaultType());
 
@@ -162,6 +178,17 @@ createCommand.action(
         groupSequentialMaxDurationInterval: options.gsMaxDurationInterval,
         secondaryMetricAnalysisType: options.secondaryAnalysisType,
         fullySequentialMaxDurationInterval: options.fsMaxDurationInterval,
+        randomizationType: options.randomizationType,
+        switchback: {
+          cluster: options.switchbackCluster,
+          clusterValues: parseCSV(options.switchbackClusterValues),
+          period: options.switchbackPeriod,
+          duration: options.switchbackDuration,
+          burnIn: options.switchbackBurnIn,
+          burnOut: options.switchbackBurnOut,
+          carryover: options.switchbackCarryover,
+          estimand: options.switchbackEstimand,
+        },
         customFields: extractCustomFieldValues(
           options,
           getDefaultType(),

@@ -6,6 +6,7 @@ export interface ResolverContext {
   users?: Array<{ id: number; email: string; first_name?: string; last_name?: string }>;
   teams?: Array<{ id: number; name: string }>;
   experimentTags?: Array<{ id: number; tag: string }>;
+  switchbackClusters?: Array<{ id: number; name: string }>;
   customSectionFields?: Array<{
     id: number;
     name?: string;

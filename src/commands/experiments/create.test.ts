@@ -405,6 +405,57 @@ config: ${longConfig}
     });
   });
 
+  it('passes switchback and fully sequential flags through to the payload', async () => {
+    (mockClient as Record<string, unknown>).listSwitchbackClusters = vi
+      .fn()
+      .mockResolvedValue([{ id: 7, name: 'Store' }]);
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'sb',
+      '--randomization-type',
+      'switchback',
+      '--switchback-cluster',
+      'Store',
+      '--switchback-cluster-values',
+      'a, b',
+      '--switchback-period',
+      '6h',
+      '--switchback-duration',
+      '144h',
+      '--switchback-burn-in',
+      '30m',
+    ]);
+    const call = mockClient.createExperiment.mock.calls[0][0];
+    expect(call).toMatchObject({
+      randomization_type: 'switchback',
+      switchback_cluster: { switchback_cluster_id: 7 },
+      switchback_cluster_values: ['a', 'b'],
+      analysis_type: 'fixed_horizon',
+    });
+
+    mockClient.createExperiment.mockClear();
+    resetCommand(createCommand);
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'fst',
+      '--analysis-type',
+      'fully_sequential',
+      '--secondary-analysis-type',
+      'fully_sequential',
+      '--fs-max-duration-interval',
+      '8w',
+    ]);
+    expect(mockClient.createExperiment.mock.calls[0][0]).toMatchObject({
+      analysis_type: 'fully_sequential',
+      secondary_metric_analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    });
+  });
+
   it('should error when --name is missing without --from-file', async () => {
     try {
       await createCommand.parseAsync(['node', 'test']);

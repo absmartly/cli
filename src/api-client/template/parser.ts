@@ -49,6 +49,15 @@ export interface ExperimentTemplate {
   group_sequential_max_duration_interval?: string;
   secondary_metric_analysis_type?: string;
   fully_sequential_max_duration_interval?: string;
+  randomization_type?: string;
+  switchback_cluster?: string;
+  switchback_cluster_values?: string[] | string;
+  switchback_period?: string;
+  switchback_duration?: string;
+  switchback_burn_in?: string;
+  switchback_burn_out?: string;
+  switchback_carryover?: string;
+  switchback_estimand?: string;
   note?: string;
 }
 

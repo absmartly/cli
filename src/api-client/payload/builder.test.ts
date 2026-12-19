@@ -385,6 +385,65 @@ describe('buildExperimentPayload', () => {
     expect(payload).not.toHaveProperty('minimum_detectable_effect');
   });
 
+  describe('switchback', () => {
+    const sbContext: ResolverContext = {
+      ...baseContext,
+      switchbackClusters: [{ id: 7, name: 'Store' }],
+    };
+    const sbTemplate: ExperimentTemplate = {
+      name: 'sb',
+      unit_type: 'user_id',
+      application: 'web',
+      guardrail_metrics: ['clicks'],
+      randomization_type: 'switchback',
+      switchback_cluster: 'Store',
+      switchback_cluster_values: ['s-01', 's-02'],
+      switchback_period: '6h',
+      switchback_duration: '144h',
+      switchback_burn_in: '30m',
+      switchback_burn_out: '0m',
+      switchback_carryover: '15m',
+      switchback_estimand: 'event_weighted',
+    };
+
+    it('builds a switchback body without unknown-field warnings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(sbTemplate, sbContext);
+      expect(warnings).toEqual([]);
+      expect(payload).toMatchObject({
+        randomization_type: 'switchback',
+        switchback_cluster: { switchback_cluster_id: 7 },
+        switchback_cluster_values: ['s-01', 's-02'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+        switchback_burn_out: '0m',
+        switchback_carryover: '15m',
+        switchback_estimand: 'event_weighted',
+        switchback_design_type: 'balanced_block',
+        analysis_type: 'fixed_horizon',
+        percentage_of_traffic: 100,
+      });
+      for (const key of ['unit_type', 'audience', 'audience_strict', 'percentages']) {
+        expect(payload).not.toHaveProperty(key);
+      }
+      expect(Object.keys(payload).some((k) => k.startsWith('group_sequential_'))).toBe(false);
+    });
+
+    it('accepts comma-separated cluster values from a body section', async () => {
+      const { payload } = await buildExperimentPayload(
+        { ...sbTemplate, switchback_cluster_values: 's-01, s-02' as unknown as string[] },
+        sbContext
+      );
+      expect(payload.switchback_cluster_values).toEqual(['s-01', 's-02']);
+    });
+
+    it('rejects switchback keys on a unit-randomized experiment', async () => {
+      await expect(
+        buildExperimentPayload({ name: 'exp', switchback_period: '6h' }, sbContext)
+      ).rejects.toThrow(/randomization_type: switchback/);
+    });
+  });
+
   it('should include minimum_detectable_effect when set', async () => {
     const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5.0' };
     const { payload } = await buildExperimentPayload(template, baseContext);

@@ -98,4 +98,46 @@ describe('buildPayloadFromOptions', () => {
     expect(data.baseline_primary_metric_mean).toBeUndefined();
     expect(data.baseline_primary_metric_stdev).toBeUndefined();
   });
+
+  it('builds a switchback from options, resolving the cluster with the client', async () => {
+    const client = {
+      listSwitchbackClusters: async () => [{ id: 7, name: 'Store' }],
+      resolveMetrics: async (names: string[]) => names.map((n, i) => ({ id: i + 1, name: n })),
+      listCustomSectionFields: async () => [],
+    };
+    const data = await buildPayloadFromOptions(
+      {
+        name: 'sb',
+        type: 'test',
+        unitType: 1,
+        guardrailMetrics: 'clicks',
+        randomizationType: 'switchback',
+        switchback: {
+          cluster: 'Store',
+          clusterValues: ['a', 'b'],
+          period: '6h',
+          duration: '144h',
+          burnIn: '30m',
+        },
+      },
+      client as never
+    );
+    expect(data).toMatchObject({
+      randomization_type: 'switchback',
+      switchback_cluster: { switchback_cluster_id: 7 },
+      switchback_cluster_values: ['a', 'b'],
+      switchback_period_interval: '6h',
+      switchback_duration_interval: '144h',
+      switchback_burn_in: '30m',
+      analysis_type: 'fixed_horizon',
+    });
+    expect(data).not.toHaveProperty('unit_type');
+    expect(data).not.toHaveProperty('percentages');
+  });
+
+  it('rejects switchback options without --randomization-type switchback', async () => {
+    await expect(
+      buildPayloadFromOptions({ name: 'x', type: 'test', switchback: { period: '6h' } })
+    ).rejects.toThrow(/--randomization-type switchback/);
+  });
 });

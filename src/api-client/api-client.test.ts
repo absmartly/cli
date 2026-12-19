@@ -804,6 +804,37 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
     });
   });
 
+  describe('switchback clusters', () => {
+    it('lists, gets, creates and archives clusters', async () => {
+      let archiveBody: unknown;
+      let createBody: unknown;
+      server.use(
+        http.get(`${BASE_URL}/switchback_clusters`, () =>
+          HttpResponse.json({ switchback_clusters: [{ id: 7, name: 'Store' }] })
+        ),
+        http.get(`${BASE_URL}/switchback_clusters/7`, () =>
+          HttpResponse.json({ switchback_cluster: { id: 7, name: 'Store' } })
+        ),
+        http.post(`${BASE_URL}/switchback_clusters`, async ({ request }) => {
+          createBody = await request.json();
+          return HttpResponse.json({ switchback_cluster: { id: 8, name: 'Country' } });
+        }),
+        http.put(`${BASE_URL}/switchback_clusters/7/archive`, async ({ request }) => {
+          archiveBody = await request.json();
+          return HttpResponse.json({ ok: true });
+        })
+      );
+      expect(await client.listSwitchbackClusters()).toEqual([{ id: 7, name: 'Store' }]);
+      expect((await client.getSwitchbackCluster(7)).name).toBe('Store');
+      expect((await client.createSwitchbackCluster({ name: 'Country', description: '' })).id).toBe(
+        8
+      );
+      expect(createBody).toEqual({ name: 'Country', description: '' });
+      await client.archiveSwitchbackCluster(7);
+      expect(archiveBody).toEqual({ archive: true });
+    });
+  });
+
   describe('tags (experiment, goal, metric)', () => {
     it('should CRUD experiment tags', async () => {
       server.use(

@@ -16,6 +16,13 @@ import {
   DEFAULT_TREATMENT_NAME,
 } from './defaults.js';
 import { applyAnalysisFields } from './analysis.js';
+import {
+  applySwitchbackFields,
+  hasSwitchbackInput,
+  isSwitchback,
+  type SwitchbackInput,
+} from './switchback.js';
+import { parseCSV } from './parse-csv.js';
 
 const CONFIG_PREVIEW_LENGTH = 100;
 
@@ -211,6 +218,39 @@ async function buildVariantScreenshots(
   return screenshots;
 }
 
+function templateSwitchbackInput(template: ExperimentTemplate): SwitchbackInput {
+  const values = template.switchback_cluster_values;
+  const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+  return {
+    cluster: str(template.switchback_cluster),
+    clusterValues: Array.isArray(values) ? values.map(String) : parseCSV(str(values)),
+    period: str(template.switchback_period),
+    duration: str(template.switchback_duration),
+    burnIn: str(template.switchback_burn_in),
+    burnOut: str(template.switchback_burn_out),
+    carryover: str(template.switchback_carryover),
+    estimand: str(template.switchback_estimand),
+  };
+}
+
+function applyTemplateSwitchback(
+  payload: Record<string, unknown>,
+  template: ExperimentTemplate,
+  context: ResolverContext
+): void {
+  const input = templateSwitchbackInput(template);
+  if (!isSwitchback(template.randomization_type)) {
+    if (hasSwitchbackInput(input)) {
+      throw new Error('Switchback fields need randomization_type: switchback in the template');
+    }
+    return;
+  }
+  applySwitchbackFields(payload, input, context.switchbackClusters ?? [], {
+    explicitAnalysisType: template.analysis_type,
+    explicitSecondaryAnalysisType: template.secondary_metric_analysis_type,
+  });
+}
+
 const KNOWN_TEMPLATE_KEYS = new Set([
   'name',
   'display_name',
@@ -245,6 +285,15 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'group_sequential_max_duration_interval',
   'secondary_metric_analysis_type',
   'fully_sequential_max_duration_interval',
+  'randomization_type',
+  'switchback_cluster',
+  'switchback_cluster_values',
+  'switchback_period',
+  'switchback_duration',
+  'switchback_burn_in',
+  'switchback_burn_out',
+  'switchback_carryover',
+  'switchback_estimand',
 ]);
 
 export interface BuildPayloadResult {
@@ -360,6 +409,8 @@ export async function buildExperimentPayload(
   } else if (allMetrics.length > 0) {
     payload.secondary_metrics = allMetrics;
   }
+
+  applyTemplateSwitchback(payload, template, context);
 
   let ownerId: number | undefined;
   if (template.owners && template.owners.length > 0 && context.users) {

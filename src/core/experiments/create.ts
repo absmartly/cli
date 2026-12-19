@@ -4,6 +4,7 @@ import {
   buildPayloadFromOptions,
   type CreateFromOptionsInput,
 } from '../../api-client/payload/build-from-options.js';
+import type { SwitchbackInput } from '../../api-client/payload/switchback.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 
@@ -41,6 +42,8 @@ export interface CreateExperimentFromOptionsParams {
   groupSequentialMaxDurationInterval?: string;
   secondaryMetricAnalysisType?: string;
   fullySequentialMaxDurationInterval?: string;
+  randomizationType?: string;
+  switchback?: SwitchbackInput;
   customFields?: Record<string, string>;
 }
 
@@ -114,6 +117,10 @@ export async function buildCreatePayloadFromOptions(
     ...(params.fullySequentialMaxDurationInterval !== undefined && {
       fullySequentialMaxDurationInterval: params.fullySequentialMaxDurationInterval,
     }),
+    ...(params.randomizationType !== undefined && {
+      randomizationType: params.randomizationType,
+    }),
+    ...(params.switchback !== undefined && { switchback: params.switchback }),
     ...(params.customFields !== undefined && { customFields: params.customFields }),
   };
   return buildPayloadFromOptions(input, client);

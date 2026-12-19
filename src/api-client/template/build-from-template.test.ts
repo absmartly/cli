@@ -25,6 +25,7 @@ function stubClient() {
     ),
     listTeams: vi.fn().mockResolvedValue([]),
     listExperimentTags: vi.fn().mockResolvedValue([]),
+    listSwitchbackClusters: vi.fn().mockResolvedValue([{ id: 7, name: 'Store' }]),
   };
   return client;
 }
@@ -104,5 +105,25 @@ owners: ["42", bob@example.com, Ann Lee, "Bob Ho <bob@example.com>"]
       )
     ).rejects.toThrow(/101 distinct names need a search; the limit is 100/);
     expect(client.listMetrics).not.toHaveBeenCalled();
+  });
+
+  it('fetches switchback clusters only for switchback templates', async () => {
+    const unit = await build(`---
+name: exp
+---
+`);
+    expect(unit.client.listSwitchbackClusters).not.toHaveBeenCalled();
+
+    const sb = await build(`---
+name: sb
+randomization_type: switchback
+switchback_cluster: Store
+switchback_period: 6h
+switchback_duration: 144h
+switchback_burn_in: 30m
+---
+`);
+    expect(sb.client.listSwitchbackClusters).toHaveBeenCalledTimes(1);
+    expect(sb.payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
   });
 });

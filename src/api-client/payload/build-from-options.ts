@@ -13,6 +13,12 @@ import {
   DEFAULT_TREATMENT_NAME,
 } from './defaults.js';
 import { applyAnalysisFields } from './analysis.js';
+import {
+  applySwitchbackFields,
+  hasSwitchbackInput,
+  isSwitchback,
+  type SwitchbackInput,
+} from './switchback.js';
 
 export interface CreateFromOptionsInput {
   name: string;
@@ -48,6 +54,8 @@ export interface CreateFromOptionsInput {
   groupSequentialMaxDurationInterval?: string;
   secondaryMetricAnalysisType?: string;
   fullySequentialMaxDurationInterval?: string;
+  randomizationType?: string;
+  switchback?: SwitchbackInput;
   customFields?: Record<string, string>;
 }
 
@@ -55,6 +63,17 @@ export async function buildPayloadFromOptions(
   input: CreateFromOptionsInput,
   client?: APIClient
 ): Promise<Record<string, unknown>> {
+  if (
+    !isSwitchback(input.randomizationType) &&
+    input.switchback &&
+    hasSwitchbackInput(input.switchback)
+  ) {
+    throw new Error('Switchback options need --randomization-type switchback');
+  }
+  if (isSwitchback(input.randomizationType) && !client) {
+    throw new Error('Switchback experiments need an API client to resolve the cluster');
+  }
+
   const variantNames = input.variants
     ? input.variants.split(',').map((n) => n.trim())
     : [DEFAULT_CONTROL_NAME, DEFAULT_TREATMENT_NAME];
@@ -147,6 +166,18 @@ export async function buildPayloadFromOptions(
     if (input.tags) {
       const resolved = await client.resolveTags(parseCSV(input.tags));
       data.experiment_tags = resolved.map((t) => ({ experiment_tag_id: t.id }));
+    }
+
+    if (isSwitchback(input.randomizationType)) {
+      applySwitchbackFields(
+        data,
+        input.switchback ?? {},
+        await client.listSwitchbackClusters({ items: 1000 }),
+        {
+          explicitAnalysisType: input.analysisType,
+          explicitSecondaryAnalysisType: input.secondaryMetricAnalysisType,
+        }
+      );
     }
 
     const customFields = await client.listCustomSectionFields();

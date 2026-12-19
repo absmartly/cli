@@ -28,6 +28,7 @@ import type {
   Application,
   Environment,
   UnitType,
+  SwitchbackCluster,
   Note,
   ExperimentTag,
   GoalTag,
@@ -1907,6 +1908,48 @@ export class APIClient {
 
   async archiveUnitType(id: UnitTypeId, unarchive = false): Promise<void> {
     await this.request('PUT', `/unit_types/${id}/archive`, { data: { archive: !unarchive } });
+  }
+
+  async listSwitchbackClusters(
+    options: { items?: number; page?: number; search?: string; archived?: boolean } = {}
+  ): Promise<SwitchbackCluster[]> {
+    const params: Record<string, string> = { items: String(options.items ?? 100) };
+    if (options.page !== undefined) params.page = String(options.page);
+    if (options.search) params.search = options.search;
+    if (options.archived) params.archived = 'true';
+    const response = await this.request('GET', '/switchback_clusters', { params });
+    return this.validateListResponse<SwitchbackCluster>(
+      response,
+      'switchback_clusters',
+      'listSwitchbackClusters'
+    );
+  }
+
+  async getSwitchbackCluster(id: number): Promise<SwitchbackCluster> {
+    const response = await this.request('GET', `/switchback_clusters/${id}`);
+    return this.validateEntityResponse<SwitchbackCluster>(
+      response,
+      'switchback_cluster',
+      'getSwitchbackCluster'
+    );
+  }
+
+  async createSwitchbackCluster(data: {
+    name: string;
+    description: string;
+  }): Promise<SwitchbackCluster> {
+    const response = await this.request('POST', '/switchback_clusters', { data });
+    return this.validateEntityResponse<SwitchbackCluster>(
+      response,
+      'switchback_cluster',
+      'createSwitchbackCluster'
+    );
+  }
+
+  async archiveSwitchbackCluster(id: number, unarchive = false): Promise<void> {
+    await this.request('PUT', `/switchback_clusters/${id}/archive`, {
+      data: { archive: !unarchive },
+    });
   }
 
   async listAnnotations(experimentId?: ExperimentId): Promise<unknown[]> {
