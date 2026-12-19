@@ -8,6 +8,7 @@ import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { analysisTypeResetFields } from '../../api-client/payload/analysis.js';
 
 export interface UpdateExperimentParams {
   experimentId: ExperimentId;
@@ -57,7 +58,10 @@ export async function buildUpdateChanges(
       .split(',')
       .map((p: string) => parseInt(p.trim(), 10))
       .join('/');
-  if (params.analysisType) changes.analysis_type = params.analysisType;
+  if (params.analysisType) {
+    Object.assign(changes, analysisTypeResetFields(params.analysisType));
+    changes.analysis_type = params.analysisType;
+  }
   if (params.requiredAlpha) changes.required_alpha = params.requiredAlpha;
   if (params.requiredPower) changes.required_power = params.requiredPower;
   if (params.baselineParticipants)

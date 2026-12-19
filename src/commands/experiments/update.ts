@@ -51,7 +51,10 @@ export const updateCommand = new Command('update')
   .option('--teams <names>', 'comma-separated team names or IDs')
   .option('--tags <names>', 'comma-separated tag names or IDs')
   .option('--audience <json>', 'audience filter JSON')
-  .option('--analysis-type <type>', 'analysis type (group_sequential, fixed_horizon)')
+  .option(
+    '--analysis-type <type>',
+    'analysis type (group_sequential, fixed_horizon, fully_sequential)'
+  )
   .option('--required-alpha <value>', 'required alpha (significance level)')
   .option('--required-power <value>', 'required power')
   .option('--baseline-participants <n>', 'baseline participants per day');

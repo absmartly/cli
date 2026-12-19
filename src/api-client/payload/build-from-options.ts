@@ -3,20 +3,16 @@ import { parseCSV } from './parse-csv.js';
 import { parseScreenshotEntries } from './screenshot-parser.js';
 import type { APIClient } from '../api-client.js';
 import {
-  DEFAULT_ANALYSIS_TYPE,
   DEFAULT_STATE,
   DEFAULT_TRAFFIC,
   DEFAULT_REQUIRED_ALPHA,
   DEFAULT_REQUIRED_POWER,
-  DEFAULT_FUTILITY_TYPE,
-  DEFAULT_MIN_ANALYSIS_INTERVAL,
-  DEFAULT_FIRST_ANALYSIS_INTERVAL,
-  DEFAULT_MAX_DURATION_INTERVAL,
   DEFAULT_BASELINE_PARTICIPANTS,
   DEFAULT_AUDIENCE,
   DEFAULT_CONTROL_NAME,
   DEFAULT_TREATMENT_NAME,
 } from './defaults.js';
+import { applyAnalysisFields } from './analysis.js';
 
 export interface CreateFromOptionsInput {
   name: string;
@@ -50,6 +46,8 @@ export interface CreateFromOptionsInput {
   groupSequentialMinAnalysisInterval?: string;
   groupSequentialFirstAnalysisInterval?: string;
   groupSequentialMaxDurationInterval?: string;
+  secondaryMetricAnalysisType?: string;
+  fullySequentialMaxDurationInterval?: string;
   customFields?: Record<string, string>;
 }
 
@@ -80,7 +78,6 @@ export async function buildPayloadFromOptions(
     percentage_of_traffic: input.percentageOfTraffic ?? DEFAULT_TRAFFIC,
     audience: input.audience || DEFAULT_AUDIENCE,
     audience_strict: false,
-    analysis_type: input.analysisType || DEFAULT_ANALYSIS_TYPE,
     required_alpha: input.requiredAlpha || DEFAULT_REQUIRED_ALPHA,
     required_power: input.requiredPower || DEFAULT_REQUIRED_POWER,
     baseline_participants_per_day: input.baselineParticipants || DEFAULT_BASELINE_PARTICIPANTS,
@@ -92,25 +89,21 @@ export async function buildPayloadFromOptions(
     experiment_tags: [] as Array<Record<string, unknown>>,
   };
 
-  const analysisType = data.analysis_type as string;
-  if (input.minimumDetectableEffect) data.minimum_detectable_effect = input.minimumDetectableEffect;
+  applyAnalysisFields(data, {
+    analysisType: input.analysisType,
+    secondaryMetricAnalysisType: input.secondaryMetricAnalysisType,
+    minimumDetectableEffect: input.minimumDetectableEffect,
+    groupSequentialFutilityType: input.groupSequentialFutilityType,
+    groupSequentialAnalysisCount: input.groupSequentialAnalysisCount,
+    groupSequentialMinAnalysisInterval: input.groupSequentialMinAnalysisInterval,
+    groupSequentialFirstAnalysisInterval: input.groupSequentialFirstAnalysisInterval,
+    groupSequentialMaxDurationInterval: input.groupSequentialMaxDurationInterval,
+    fullySequentialMaxDurationInterval: input.fullySequentialMaxDurationInterval,
+  });
   if (input.baselinePrimaryMetricMean)
     data.baseline_primary_metric_mean = input.baselinePrimaryMetricMean;
   if (input.baselinePrimaryMetricStdev)
     data.baseline_primary_metric_stdev = input.baselinePrimaryMetricStdev;
-
-  if (analysisType === 'group_sequential') {
-    data.group_sequential_futility_type =
-      input.groupSequentialFutilityType || DEFAULT_FUTILITY_TYPE;
-    if (input.groupSequentialAnalysisCount)
-      data.group_sequential_analysis_count = input.groupSequentialAnalysisCount;
-    data.group_sequential_min_analysis_interval =
-      input.groupSequentialMinAnalysisInterval || DEFAULT_MIN_ANALYSIS_INTERVAL;
-    data.group_sequential_first_analysis_interval =
-      input.groupSequentialFirstAnalysisInterval || DEFAULT_FIRST_ANALYSIS_INTERVAL;
-    data.group_sequential_max_duration_interval =
-      input.groupSequentialMaxDurationInterval || DEFAULT_MAX_DURATION_INTERVAL;
-  }
 
   if (input.unitType) {
     data.unit_type = { unit_type_id: input.unitType };

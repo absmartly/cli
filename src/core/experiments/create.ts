@@ -39,6 +39,8 @@ export interface CreateExperimentFromOptionsParams {
   groupSequentialMinAnalysisInterval?: string;
   groupSequentialFirstAnalysisInterval?: string;
   groupSequentialMaxDurationInterval?: string;
+  secondaryMetricAnalysisType?: string;
+  fullySequentialMaxDurationInterval?: string;
   customFields?: Record<string, string>;
 }
 
@@ -105,6 +107,12 @@ export async function buildCreatePayloadFromOptions(
     }),
     ...(params.groupSequentialMaxDurationInterval !== undefined && {
       groupSequentialMaxDurationInterval: params.groupSequentialMaxDurationInterval,
+    }),
+    ...(params.secondaryMetricAnalysisType !== undefined && {
+      secondaryMetricAnalysisType: params.secondaryMetricAnalysisType,
+    }),
+    ...(params.fullySequentialMaxDurationInterval !== undefined && {
+      fullySequentialMaxDurationInterval: params.fullySequentialMaxDurationInterval,
     }),
     ...(params.customFields !== undefined && { customFields: params.customFields }),
   };

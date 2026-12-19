@@ -44,6 +44,30 @@ describe('buildPayloadFromOptions', () => {
     expect(data.group_sequential_max_duration_interval).toBe('12w');
   });
 
+  it('omits the 6w GST max duration when an MDE is given', async () => {
+    const data = await buildPayloadFromOptions({
+      name: 'exp',
+      type: 'test',
+      minimumDetectableEffect: '5',
+    });
+    expect(data.minimum_detectable_effect).toBe('5');
+    expect(data).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
+  it('builds fully sequential from options', async () => {
+    const data = await buildPayloadFromOptions({
+      name: 'exp',
+      type: 'test',
+      analysisType: 'fully_sequential',
+      secondaryMetricAnalysisType: 'fully_sequential',
+      fullySequentialMaxDurationInterval: '8w',
+    });
+    expect(data.analysis_type).toBe('fully_sequential');
+    expect(data.secondary_metric_analysis_type).toBe('fully_sequential');
+    expect(data.fully_sequential_max_duration_interval).toBe('8w');
+    expect(Object.keys(data).some((k) => k.startsWith('group_sequential_'))).toBe(false);
+  });
+
   it('should include minimum_detectable_effect when set', async () => {
     const data = await buildPayloadFromOptions({
       name: 'exp',

@@ -6,6 +6,15 @@ import type { ExperimentInput } from './experiment-transform.js';
 import { resolveBySearch } from './payload/search-resolver.js';
 import { resolveByName } from './payload/resolver.js';
 import { stripApiVersionPath } from '../lib/utils/url.js';
+import {
+  DEFAULT_ANALYSIS_TYPE,
+  DEFAULT_REQUIRED_ALPHA,
+  DEFAULT_REQUIRED_POWER,
+  DEFAULT_FUTILITY_TYPE,
+  DEFAULT_MIN_ANALYSIS_INTERVAL,
+  DEFAULT_FIRST_ANALYSIS_INTERVAL,
+  DEFAULT_MAX_DURATION_INTERVAL,
+} from './payload/defaults.js';
 import { ExperimentId } from './types.js';
 import type {
   Experiment,
@@ -340,18 +349,22 @@ export class APIClient {
         data.group_sequential_min_analysis_interval = null;
         data.group_sequential_first_analysis_interval = null;
         data.group_sequential_max_duration_interval = null;
+        data.fully_sequential_max_duration_interval = null;
+        data.secondary_metric_analysis_type = null;
         data.minimum_detectable_effect = null;
         data.baseline_primary_metric_mean = null;
         data.baseline_primary_metric_stdev = null;
         data.baseline_participants_per_day = null;
       } else if (dbType === 'test' && !data.analysis_type) {
-        data.analysis_type = 'group_sequential';
-        data.required_alpha = '0.1';
-        data.required_power = '0.8';
-        data.group_sequential_futility_type = 'binding';
-        data.group_sequential_min_analysis_interval = '1d';
-        data.group_sequential_first_analysis_interval = '7d';
-        data.group_sequential_max_duration_interval = '6w';
+        data.analysis_type = DEFAULT_ANALYSIS_TYPE;
+        data.required_alpha = DEFAULT_REQUIRED_ALPHA;
+        data.required_power = DEFAULT_REQUIRED_POWER;
+        data.group_sequential_futility_type = DEFAULT_FUTILITY_TYPE;
+        data.group_sequential_min_analysis_interval = DEFAULT_MIN_ANALYSIS_INTERVAL;
+        data.group_sequential_first_analysis_interval = DEFAULT_FIRST_ANALYSIS_INTERVAL;
+        // The backend rejects a max duration next to an MDE.
+        if (!data.minimum_detectable_effect)
+          data.group_sequential_max_duration_interval = DEFAULT_MAX_DURATION_INTERVAL;
       }
     }
 

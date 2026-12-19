@@ -10,15 +10,12 @@ import {
   DEFAULT_TRAFFIC,
   DEFAULT_REQUIRED_ALPHA,
   DEFAULT_REQUIRED_POWER,
-  DEFAULT_FUTILITY_TYPE,
-  DEFAULT_MIN_ANALYSIS_INTERVAL,
-  DEFAULT_FIRST_ANALYSIS_INTERVAL,
-  DEFAULT_MAX_DURATION_INTERVAL,
   DEFAULT_BASELINE_PARTICIPANTS,
   DEFAULT_AUDIENCE,
   DEFAULT_CONTROL_NAME,
   DEFAULT_TREATMENT_NAME,
 } from './defaults.js';
+import { applyAnalysisFields } from './analysis.js';
 
 const CONFIG_PREVIEW_LENGTH = 100;
 
@@ -246,6 +243,8 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'group_sequential_min_analysis_interval',
   'group_sequential_first_analysis_interval',
   'group_sequential_max_duration_interval',
+  'secondary_metric_analysis_type',
+  'fully_sequential_max_duration_interval',
 ]);
 
 export interface BuildPayloadResult {
@@ -291,32 +290,31 @@ export async function buildExperimentPayload(
   // experiment defaults here makes the backend reject template-created flags
   // (notably the group-sequential interval fields) with HTTP 500.
   if (experimentType !== 'feature') {
-    payload.analysis_type = analysisType;
     payload.required_alpha = template.required_alpha ?? DEFAULT_REQUIRED_ALPHA;
     payload.required_power = template.required_power ?? DEFAULT_REQUIRED_POWER;
     payload.baseline_participants_per_day =
       template.baseline_participants ?? DEFAULT_BASELINE_PARTICIPANTS;
   }
 
-  if (experimentType !== 'feature' && template.minimum_detectable_effect)
-    payload.minimum_detectable_effect = template.minimum_detectable_effect;
+  if (experimentType !== 'feature') {
+    warnings.push(
+      ...applyAnalysisFields(payload, {
+        analysisType,
+        secondaryMetricAnalysisType: template.secondary_metric_analysis_type,
+        minimumDetectableEffect: template.minimum_detectable_effect,
+        groupSequentialFutilityType: template.group_sequential_futility_type,
+        groupSequentialAnalysisCount: template.group_sequential_analysis_count,
+        groupSequentialMinAnalysisInterval: template.group_sequential_min_analysis_interval,
+        groupSequentialFirstAnalysisInterval: template.group_sequential_first_analysis_interval,
+        groupSequentialMaxDurationInterval: template.group_sequential_max_duration_interval,
+        fullySequentialMaxDurationInterval: template.fully_sequential_max_duration_interval,
+      })
+    );
+  }
   if (experimentType !== 'feature' && template.baseline_primary_metric_mean)
     payload.baseline_primary_metric_mean = template.baseline_primary_metric_mean;
   if (experimentType !== 'feature' && template.baseline_primary_metric_stdev)
     payload.baseline_primary_metric_stdev = template.baseline_primary_metric_stdev;
-
-  if (experimentType !== 'feature' && analysisType === 'group_sequential') {
-    payload.group_sequential_futility_type =
-      template.group_sequential_futility_type ?? DEFAULT_FUTILITY_TYPE;
-    if (template.group_sequential_analysis_count)
-      payload.group_sequential_analysis_count = template.group_sequential_analysis_count;
-    payload.group_sequential_min_analysis_interval =
-      template.group_sequential_min_analysis_interval ?? DEFAULT_MIN_ANALYSIS_INTERVAL;
-    payload.group_sequential_first_analysis_interval =
-      template.group_sequential_first_analysis_interval ?? DEFAULT_FIRST_ANALYSIS_INTERVAL;
-    payload.group_sequential_max_duration_interval =
-      template.group_sequential_max_duration_interval ?? DEFAULT_MAX_DURATION_INTERVAL;
-  }
 
   const builtScreenshots = await buildVariantScreenshots(template, warnings);
   payload.variant_screenshots = builtScreenshots;

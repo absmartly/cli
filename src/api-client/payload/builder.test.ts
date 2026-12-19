@@ -362,6 +362,29 @@ describe('buildExperimentPayload', () => {
     expect(payload.group_sequential_analysis_count).toBe('5');
   });
 
+  it('omits the 6w GST max duration when the template sets an MDE', async () => {
+    const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5' };
+    const { payload } = await buildExperimentPayload(template, baseContext);
+    expect(payload.minimum_detectable_effect).toBe('5');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
+  it('builds a fully sequential payload without unknown-field warnings', async () => {
+    const template: ExperimentTemplate = {
+      name: 'exp',
+      analysis_type: 'fully_sequential',
+      secondary_metric_analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    };
+    const { payload, warnings } = await buildExperimentPayload(template, baseContext);
+    expect(warnings).toEqual([]);
+    expect(payload.analysis_type).toBe('fully_sequential');
+    expect(payload.secondary_metric_analysis_type).toBe('fully_sequential');
+    expect(payload.fully_sequential_max_duration_interval).toBe('8w');
+    expect(Object.keys(payload).some((k) => k.startsWith('group_sequential_'))).toBe(false);
+    expect(payload).not.toHaveProperty('minimum_detectable_effect');
+  });
+
   it('should include minimum_detectable_effect when set', async () => {
     const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5.0' };
     const { payload } = await buildExperimentPayload(template, baseContext);

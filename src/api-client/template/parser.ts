@@ -47,6 +47,8 @@ export interface ExperimentTemplate {
   group_sequential_min_analysis_interval?: string;
   group_sequential_first_analysis_interval?: string;
   group_sequential_max_duration_interval?: string;
+  secondary_metric_analysis_type?: string;
+  fully_sequential_max_duration_interval?: string;
   note?: string;
 }
 

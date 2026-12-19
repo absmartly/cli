@@ -58,7 +58,10 @@ export const createCommand = new Command('create')
   .option('--teams <names>', 'comma-separated team names or IDs')
   .option('--tags <names>', 'comma-separated tag names or IDs')
   .option('--audience <json>', 'audience filter JSON')
-  .option('--analysis-type <type>', 'analysis type (group_sequential, fixed_horizon)')
+  .option(
+    '--analysis-type <type>',
+    'analysis type (group_sequential, fixed_horizon, fully_sequential)'
+  )
   .option('--required-alpha <value>', 'required alpha (significance level)')
   .option('--required-power <value>', 'required power')
   .option('--baseline-participants <n>', 'baseline participants per day')
@@ -77,7 +80,15 @@ export const createCommand = new Command('create')
   )
   .option(
     '--gs-max-duration-interval <interval>',
-    'group sequential max duration interval (e.g. 6w)'
+    'group sequential max duration interval (e.g. 6w; defaults to 6w unless --mde is given)'
+  )
+  .option(
+    '--secondary-analysis-type <type>',
+    'secondary metric analysis type (fixed_horizon, fully_sequential)'
+  )
+  .option(
+    '--fs-max-duration-interval <interval>',
+    'fully sequential max duration interval (e.g. 8w)'
   );
 
 registerCustomFieldOptions(createCommand, getDefaultType());
@@ -149,6 +160,8 @@ createCommand.action(
         groupSequentialMinAnalysisInterval: options.gsMinAnalysisInterval,
         groupSequentialFirstAnalysisInterval: options.gsFirstAnalysisInterval,
         groupSequentialMaxDurationInterval: options.gsMaxDurationInterval,
+        secondaryMetricAnalysisType: options.secondaryAnalysisType,
+        fullySequentialMaxDurationInterval: options.fsMaxDurationInterval,
         customFields: extractCustomFieldValues(
           options,
           getDefaultType(),

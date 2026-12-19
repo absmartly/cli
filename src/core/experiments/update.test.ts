@@ -95,6 +95,17 @@ describe('update', () => {
       expect(changes.audience).toBe('all');
     });
 
+    it('nulls group_sequential fields and the MDE when switching to fully_sequential', async () => {
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'fully_sequential',
+      });
+      expect(changes.analysis_type).toBe('fully_sequential');
+      expect(changes.group_sequential_max_duration_interval).toBeNull();
+      expect(changes.group_sequential_futility_type).toBeNull();
+      expect(changes.minimum_detectable_effect).toBeNull();
+    });
+
     it('maps percentages to slash-separated format', async () => {
       const { changes } = await buildUpdateChanges(mockClient as any, {
         ...baseParams,
