@@ -1,11 +1,17 @@
 import { splitFrontmatter } from './frontmatter.js';
-import { looksLikeTimeline, parseTimeline, type TimelineEntry } from './timeline.js';
+import {
+  looksLikeTimeline,
+  parseTimeline,
+  timelineEntryBetween,
+  type TimelineEntry,
+} from './timeline.js';
 
 export const TIMELINE_SECTION = 'Timeline';
 // Sections the parser or the generated template always uses. A timeline ends
-// at any of them; other `## ` lines stay inside comment notes. Custom section
-// titles come from the API, so experiments import checks those (see
-// timelineSectionWarnings).
+// at the first of them that no further timeline entry follows (before the next
+// of them); other `## ` lines, and known ones with entries after them, stay
+// inside comment notes. Custom section titles come from the API, so
+// experiments import checks those (see timelineSectionWarnings).
 export const KNOWN_BODY_SECTIONS = [
   'Variants',
   'Audience',
@@ -18,6 +24,18 @@ export const KNOWN_BODY_SECTIONS = [
   'Custom Fields',
 ];
 const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
+
+/** Index of the line that ends a timeline starting at `from` (or lines.length). */
+function timelineEnd(lines: string[], from: number): number {
+  const isTerminator = (i: number) => TIMELINE_TERMINATORS.has(lines[i]!.trim());
+  for (let index = from; index < lines.length; index++) {
+    if (!isTerminator(index)) continue;
+    let next = index + 1;
+    while (next < lines.length && !isTerminator(next)) next++;
+    if (!timelineEntryBetween(lines, index + 1, next)) return index;
+  }
+  return lines.length;
+}
 import {
   findJsonFenceBody,
   matchCustomFields,
@@ -84,6 +102,8 @@ export interface ExperimentTemplate {
   holdout_inclusion?: string;
   holdout_participation?: string[] | string;
   timeline?: TimelineEntry[];
+  /** The known section that ended the timeline, when one did. */
+  timeline_end_section?: string;
   iteration?: number;
   source?: string;
   seed?: string;
@@ -137,11 +157,11 @@ export function parseExperimentMarkdown(
     const line = lines[index]!;
     // A `## Timeline` whose body starts with an action heading is the import
     // timeline (a custom section titled Timeline holds `### <field>` instead).
-    // Comment notes may hold their own `##` headings, so it runs until the
-    // next known section (KNOWN_BODY_SECTIONS) or the end of the template.
+    // Comment notes may hold their own `##` headings, so it runs until a
+    // known section (KNOWN_BODY_SECTIONS) with no timeline entry after it.
     if (line.trim() === `## ${TIMELINE_SECTION}` && looksLikeTimeline(lines.slice(index + 1))) {
-      const end = lines.findIndex((next, i) => i > index && TIMELINE_TERMINATORS.has(next.trim()));
-      const stop = end === -1 ? lines.length : end;
+      const stop = timelineEnd(lines, index + 1);
+      if (stop < lines.length) template.timeline_end_section = lines[stop]!.trim().slice(3);
       timelineContent = lines.slice(index + 1, stop).join('\n');
       currentSection = '';
       index = stop - 1;

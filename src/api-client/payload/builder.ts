@@ -372,6 +372,8 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'holdout_restart_automatically',
   'holdout_inclusion',
   'holdout_participation',
+  // Parser metadata, not a user field.
+  'timeline_end_section',
 ]);
 
 /** Template keys that only `experiments import` reads. */

@@ -130,4 +130,24 @@ https://example.com
       '"## JIRA" inside the timeline create at 2020-01-01T09:00:00Z is read as note text; move that section above ## Timeline'
     );
   });
+
+  it('warns when a known section heading ends the timeline', async () => {
+    const { client } = stub();
+    const endsAtMetrics = parseExperimentMarkdown(`---
+name: exp
+---
+## Timeline
+### create
+time: 2020-01-01T09:00:00Z
+user: 7
+Notes:
+## Metrics
+flat
+`);
+    const request = await buildImportRequest(client, { template: endsAtMetrics });
+    expect(request.warnings).toContain(
+      'The timeline ends at "## Metrics"; that heading and the text after it are read as a template section, not as part of the last timeline entry'
+    );
+    expect(request.warnings.some((w) => w.includes('timeline_end_section'))).toBe(false);
+  });
 });

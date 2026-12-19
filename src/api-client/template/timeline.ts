@@ -155,6 +155,17 @@ function startsWithTime(lines: string[], from: number): boolean {
   return false;
 }
 
+/**
+ * True when a timeline entry (an action heading with a `time:` line) starts
+ * in `lines[from, to)`.
+ */
+export function timelineEntryBetween(lines: string[], from: number, to: number): boolean {
+  for (let index = from; index < to; index++) {
+    if (actionOf(lines[index]!) && startsWithTime(lines, index + 1)) return true;
+  }
+  return false;
+}
+
 /** True when a `## Timeline` section body is a timeline (starts with an action heading). */
 export function looksLikeTimeline(lines: string[]): boolean {
   const first = lines.find((line) => line.trim() !== '');

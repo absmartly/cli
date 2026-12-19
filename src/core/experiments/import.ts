@@ -103,6 +103,11 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
       ...warnings,
       ...createWarnings,
       ...timelineSectionWarnings(template.timeline ?? [], customSectionTitles ?? []),
+      ...(template.timeline_end_section && !params.timestampsOverride
+        ? [
+            `The timeline ends at "## ${template.timeline_end_section}"; that heading and the text after it are read as a template section, not as part of the last timeline entry`,
+          ]
+        : []),
     ],
   };
 }

@@ -294,3 +294,95 @@ https://example.com
     ]);
   });
 });
+
+describe('known section headings inside timeline notes', () => {
+  it('keeps the heading in the note when more timeline entries follow it', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+
+### comment
+time: 2020-01-02T09:00:00Z
+Review notes:
+
+## Metrics
+
+conversion looked flat
+
+### comment
+time: 2020-01-03T09:00:00Z
+
+second
+`);
+    expect(template.timeline).toEqual([
+      { action: 'create', time: '2020-01-01T09:00:00Z' },
+      {
+        action: 'comment',
+        time: '2020-01-02T09:00:00Z',
+        note: 'Review notes:\n\n## Metrics\n\nconversion looked flat',
+      },
+      { action: 'comment', time: '2020-01-03T09:00:00Z', note: 'second' },
+    ]);
+    expect(template.custom_fields).toEqual({});
+  });
+
+  it('still ends the timeline at a real section with no entries after it', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### comment
+time: 2020-01-02T09:00:00Z
+first
+
+## Description
+
+### Hypothesis
+
+It helps.
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    expect(template.timeline).toEqual([
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: 'first' },
+    ]);
+    expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  });
+
+  it('reads a known heading in the last entry as a section, and records it', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### comment
+time: 2020-01-02T09:00:00Z
+Review notes:
+
+## Metrics
+
+conversion looked flat
+`);
+    expect(template.timeline).toEqual([
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: 'Review notes:' },
+    ]);
+    expect(template.timeline_end_section).toBe('Metrics');
+  });
+});

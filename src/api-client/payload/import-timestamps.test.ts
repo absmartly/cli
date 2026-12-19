@@ -206,16 +206,71 @@ describe('buildImportTimestamps', () => {
     ]);
   });
 
-  it('rejects a lifecycle time inside the clock skew margin', () => {
+  it('keeps a released reply chain in time order', () => {
+    const { timestamps } = buildImportTimestamps(
+      [
+        { action: 'create', time: '2024-03-01T09:00:00Z' },
+        { action: 'comment', time: '2024-03-02T09:00:00Z', id: 'd', reply_to: 'b', note: 'D' },
+        { action: 'comment', time: '2024-03-04T09:00:00Z', id: 'a', note: 'A' },
+        { action: 'comment', time: '2024-03-05T09:00:00Z', id: 'b', reply_to: 'a', note: 'B' },
+      ],
+      opts
+    );
+    const comments = timestamps.comment!;
+    expect(comments.map((c) => [c.note, c.reply_to, c.at])).toEqual([
+      ['A', undefined, '2024-03-04T09:00:00.000Z'],
+      ['B', 0, '2024-03-05T09:00:00.000Z'],
+      ['D', 0, '2024-03-05T09:00:00.000Z'],
+    ]);
+    const times = comments.map((c) => Date.parse(c.at));
+    expect(times).toEqual([...times].sort((x, y) => x - y));
+  });
+
+  it('moves lifecycle times from the last 2 minutes back to the margin, keeping their order', () => {
+    const { timestamps, warnings } = buildImportTimestamps(
+      [
+        { action: 'create', time: '2024-05-31T23:00:00Z' },
+        { action: 'start', time: '2024-05-31T23:58:30Z' },
+        { action: 'stop', time: '2024-05-31T23:59:30Z', reason: 'testing' },
+        { action: 'comment', time: '2024-05-31T23:59:45Z', note: 'late' },
+      ],
+      opts
+    );
+    expect(timestamps.create.at).toBe('2024-05-31T23:00:00.000Z');
+    expect(timestamps.start!.at).toBe('2024-05-31T23:58:00.000Z');
+    expect(timestamps.stop!.at).toBe('2024-05-31T23:58:00.000Z');
+    expect(Date.parse(timestamps.stop!.at)).toBeGreaterThanOrEqual(
+      Date.parse(timestamps.start!.at)
+    );
+    expect(timestamps.comment![0]!.at).toBe('2024-05-31T23:58:00.000Z');
+    expect(warnings).toEqual([
+      'Timeline start at 2024-05-31T23:58:30Z moved to 2024-05-31T23:58:00.000Z, 2 minutes before now, to absorb clock skew',
+      'Timeline stop at 2024-05-31T23:59:30Z moved to 2024-05-31T23:58:00.000Z, 2 minutes before now, to absorb clock skew',
+      'Timeline comment at 2024-05-31T23:59:45Z moved to 2024-05-31T23:58:00.000Z to stay between create and 2 minutes before now',
+    ]);
+  });
+
+  it('accepts a lifecycle time at exactly now', () => {
+    const { timestamps } = buildImportTimestamps(
+      [
+        { action: 'create', time: '2024-05-01T00:00:00Z' },
+        { action: 'stop', time: '2024-06-01T00:00:00Z', reason: 'testing' },
+      ],
+      opts
+    );
+    expect(timestamps.stop!.at).toBe('2024-05-31T23:58:00.000Z');
+  });
+
+  it('rejects a lifecycle time later than now', () => {
     expect(() =>
       buildImportTimestamps(
         [
           { action: 'create', time: '2024-03-01T09:00:00Z' },
-          { action: 'start', time: '2024-05-31T23:59:00Z' },
+          { action: 'start', time: '2024-06-01T00:00:01Z' },
         ],
         opts
       )
-    ).toThrow(/is in the future \(or less than 2 minutes ago\)/);
+    ).toThrow(/Timeline start at 2024-06-01T00:00:01Z is in the future/);
   });
 
   it('skips blank comments with a warning', () => {
@@ -239,7 +294,9 @@ describe('buildImportTimestamps', () => {
         ],
         opts
       )
-    ).toThrow(/Timeline start at 2024-07-01T09:00:00Z is in the future/);
+    ).toThrow(
+      /Timeline start at 2024-07-01T09:00:00Z is in the future; the import only accepts past history/
+    );
   });
 
   it('rejects duplicate start entries', () => {

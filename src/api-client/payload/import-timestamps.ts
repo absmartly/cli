@@ -27,9 +27,10 @@ export interface ImportTimestamps {
 export const MAX_IMPORT_COMMENTS = 100;
 export const DEFAULT_STOP_REASON = 'operational_decision';
 const ONE_HOUR_MS = 60 * 60 * 1000;
-// Clamped comment times stay this far before now so a CLI clock slightly ahead
-// of the server's does not produce a "future" timestamp (create_experiment
-// uses the same margin). Lifecycle times inside it are rejected.
+// Imported times stay this far before now so a CLI clock slightly ahead of the
+// server's does not produce a "future" timestamp (create_experiment uses the
+// same margin). Comments are clamped to it; lifecycle times later than now are
+// rejected and those within the margin are moved back to it.
 export const CLOCK_SKEW_MARGIN_MS = 2 * 60 * 1000;
 
 export interface BuildImportTimestampsOptions {
@@ -55,7 +56,8 @@ export function buildImportTimestamps(
 ): { timestamps: ImportTimestamps; warnings: string[] } {
   if (entries.length === 0) throw new Error('Timeline has no entries');
   const warnings: string[] = [];
-  const latestMs = opts.now.getTime() - CLOCK_SKEW_MARGIN_MS;
+  const nowMs = opts.now.getTime();
+  const latestMs = nowMs - CLOCK_SKEW_MARGIN_MS;
   const userOf = (entry: TimelineEntry) =>
     entry.user ? opts.resolveUser(entry.user) : opts.defaultUserId;
   const stamp = (entry: TimelineEntry, ms: number): ImportStamp => ({
@@ -70,11 +72,19 @@ export function buildImportTimestamps(
     if (lifecycle[entry.action]) {
       throw new Error(`Timeline has more than one ${entry.action} entry`);
     }
-    const ms = Date.parse(entry.time);
-    if (ms > latestMs) {
+    const written = Date.parse(entry.time);
+    if (written > nowMs) {
       throw new Error(
-        `Timeline ${entry.action} at ${entry.time} is in the future (or less than 2 minutes ago); ` +
-          'the import only accepts past history'
+        `Timeline ${entry.action} at ${entry.time} is in the future; the import only accepts past history`
+      );
+    }
+    // The server needs lifecycle times non-decreasing in lifecycle order (equal
+    // is fine). Only the latest times move, all to the same instant, so a
+    // valid order stays valid.
+    const ms = Math.min(written, latestMs);
+    if (ms !== written) {
+      warnings.push(
+        `Timeline ${entry.action} at ${entry.time} moved to ${new Date(ms).toISOString()}, 2 minutes before now, to absorb clock skew`
       );
     }
     const base = stamp(entry, ms);
@@ -177,9 +187,13 @@ export function buildImportTimestamps(
         rootId = candidate;
         comment.reply_to = parentIndex;
         ms = Math.max(ms, Date.parse(comments[parentIndex]!.at));
-        comment.at = new Date(ms).toISOString();
       }
     }
+    // A released reply follows the comment that released it, so the array
+    // stays in non-decreasing time order (sorted entries are already).
+    const previous = comments.at(-1);
+    if (previous) ms = Math.max(ms, Date.parse(previous.at));
+    comment.at = new Date(ms).toISOString();
     if (entry.id) {
       if (indexById.has(entry.id) || rootById.has(entry.id))
         throw new Error(`Duplicate timeline comment id "${entry.id}"`);
