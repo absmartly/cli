@@ -173,9 +173,10 @@ export function looksLikeTimeline(lines: string[]): boolean {
 }
 
 /**
- * Warnings for `## <title>` lines inside timeline notes that match a custom
- * section title: the timeline runs to the next known section, so a custom
- * section written after it is read as comment text.
+ * Warnings for `## <title>` lines inside timeline notes that match a known or
+ * custom section title. Such a heading is kept as note text when timeline
+ * entries follow it (or the last comment would otherwise be empty), which is
+ * not what was meant if it was written as a template section.
  */
 export function timelineSectionWarnings(
   entries: TimelineEntry[],
@@ -188,8 +189,8 @@ export function timelineSectionWarnings(
       const match = /^##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
       if (match && titles.has(match[1]!.toLowerCase())) {
         warnings.push(
-          `"## ${match[1]}" inside the timeline ${entry.action} at ${entry.time} is read as note text; ` +
-            'move that section above ## Timeline'
+          `"## ${match[1]}" inside the timeline ${entry.action} at ${entry.time} is kept as comment text; ` +
+            'if it is a template section, move it above ## Timeline'
         );
       }
     }

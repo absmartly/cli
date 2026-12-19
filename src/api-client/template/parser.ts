@@ -25,14 +25,21 @@ export const KNOWN_BODY_SECTIONS = [
 ];
 const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
 
+const isTerminator = (lines: string[], i: number) => TIMELINE_TERMINATORS.has(lines[i]!.trim());
+
+/** Index of the next known section heading at or after `from` (or lines.length). */
+function nextTerminator(lines: string[], from: number): number {
+  let index = from;
+  while (index < lines.length && !isTerminator(lines, index)) index++;
+  return index;
+}
+
 /** Index of the line that ends a timeline starting at `from` (or lines.length). */
 function timelineEnd(lines: string[], from: number): number {
-  const isTerminator = (i: number) => TIMELINE_TERMINATORS.has(lines[i]!.trim());
-  for (let index = from; index < lines.length; index++) {
-    if (!isTerminator(index)) continue;
-    let next = index + 1;
-    while (next < lines.length && !isTerminator(next)) next++;
+  for (let index = nextTerminator(lines, from); index < lines.length; ) {
+    const next = nextTerminator(lines, index + 1);
     if (!timelineEntryBetween(lines, index + 1, next)) return index;
+    index = next;
   }
   return lines.length;
 }
@@ -102,7 +109,10 @@ export interface ExperimentTemplate {
   holdout_inclusion?: string;
   holdout_participation?: string[] | string;
   timeline?: TimelineEntry[];
-  /** The known section that ended the timeline, when one did. */
+  /**
+   * Parser metadata: a known section that ended the timeline but sets no
+   * template field, so its text is ignored.
+   */
   timeline_end_section?: string;
   iteration?: number;
   source?: string;
@@ -160,8 +170,19 @@ export function parseExperimentMarkdown(
     // Comment notes may hold their own `##` headings, so it runs until a
     // known section (KNOWN_BODY_SECTIONS) with no timeline entry after it.
     if (line.trim() === `## ${TIMELINE_SECTION}` && looksLikeTimeline(lines.slice(index + 1))) {
-      const stop = timelineEnd(lines, index + 1);
-      if (stop < lines.length) template.timeline_end_section = lines[stop]!.trim().slice(3);
+      let stop = timelineEnd(lines, index + 1);
+      // A known heading that would leave the last comment empty (its text then
+      // lost) and that sets no template field is that comment's text instead.
+      if (
+        stop < lines.length &&
+        !sectionIsUsed(lines, stop) &&
+        lastCommentIsEmpty(lines, index + 1, stop)
+      ) {
+        stop = nextTerminator(lines, stop + 1);
+      }
+      if (stop < lines.length && !sectionIsUsed(lines, stop)) {
+        template.timeline_end_section = lines[stop]!.trim().slice(3);
+      }
       timelineContent = lines.slice(index + 1, stop).join('\n');
       currentSection = '';
       index = stop - 1;
@@ -185,51 +206,8 @@ export function parseExperimentMarkdown(
 
   template.custom_fields = { ...template.custom_fields };
 
-  const knownBodySections = new Set(['Variants', 'Audience']);
-
   for (const [sectionName, sectionContent] of Object.entries(sections)) {
-    if (sectionName === 'Variants' && sectionContent.includes('###')) {
-      template.variants = parseVariants(sectionContent);
-      continue;
-    }
-
-    if (sectionName === 'Audience') {
-      const audience = findJsonFenceBody(sectionContent);
-      if (audience) {
-        template.audience = audience.trim();
-      }
-      continue;
-    }
-
-    if (!knownBodySections.has(sectionName)) {
-      if (sectionContent.includes('###')) {
-        // Merge in place: spreading into a new object per section is quadratic
-        // in the number of sections.
-        Object.assign(template.custom_fields!, parseCustomFields(sectionContent));
-      } else {
-        // `\w` already includes `_`; the old `(\w+(?:_\w+)*)` matched the same
-        // keys but backtracked exponentially on `a_a_a_..._a` lines with no colon.
-        const keyValuePattern = /^(\w+):[^\S\n]*(.*)$/gm;
-        let match;
-        while ((match = keyValuePattern.exec(sectionContent)) !== null) {
-          const matchedKey = match[1];
-          const matchedValue = match[2];
-          if (matchedKey) {
-            const key = matchedKey.toLowerCase();
-            if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-            const value = matchedValue ? matchedValue.trim() : '';
-            if (value) {
-              (template as Record<string, unknown>)[key] = value;
-            } else {
-              const listItems = parseInlineList(sectionContent, match.index + match[0].length);
-              if (listItems.length > 0) {
-                (template as Record<string, unknown>)[key] = listItems;
-              }
-            }
-          }
-        }
-      }
-    }
+    applySection(template, sectionName, sectionContent);
   }
 
   if (timelineContent !== undefined && !options.ignoreTimeline) {
@@ -241,6 +219,81 @@ export function parseExperimentMarkdown(
   }
 
   return template;
+}
+
+const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
+
+/**
+ * Applies one `## ` body section to the template. Returns whether it set
+ * anything; a section that sets nothing has its text ignored.
+ */
+function applySection(template: ExperimentTemplate, sectionName: string, sectionContent: string) {
+  if (sectionName === 'Variants' && sectionContent.includes('###')) {
+    template.variants = parseVariants(sectionContent);
+    return template.variants.length > 0;
+  }
+
+  if (sectionName === 'Audience') {
+    const audience = findJsonFenceBody(sectionContent);
+    if (audience) template.audience = audience.trim();
+    return Boolean(audience);
+  }
+
+  if (KNOWN_BODY_SECTION_NAMES.has(sectionName)) return false;
+
+  if (sectionContent.includes('###')) {
+    // Merge in place: spreading into a new object per section is quadratic
+    // in the number of sections.
+    const fields = parseCustomFields(sectionContent);
+    Object.assign(template.custom_fields!, fields);
+    return Object.keys(fields).length > 0;
+  }
+
+  let applied = false;
+  // `\w` already includes `_`; the old `(\w+(?:_\w+)*)` matched the same
+  // keys but backtracked exponentially on `a_a_a_..._a` lines with no colon.
+  const keyValuePattern = /^(\w+):[^\S\n]*(.*)$/gm;
+  let match;
+  while ((match = keyValuePattern.exec(sectionContent)) !== null) {
+    const matchedKey = match[1];
+    const matchedValue = match[2];
+    if (matchedKey) {
+      const key = matchedKey.toLowerCase();
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      const value = matchedValue ? matchedValue.trim() : '';
+      if (value) {
+        (template as Record<string, unknown>)[key] = value;
+        applied = true;
+      } else {
+        const listItems = parseInlineList(sectionContent, match.index + match[0].length);
+        if (listItems.length > 0) {
+          (template as Record<string, unknown>)[key] = listItems;
+          applied = true;
+        }
+      }
+    }
+  }
+  return applied;
+}
+
+/** True when the `## ` section starting at `lines[start]` would set any template field. */
+function sectionIsUsed(lines: string[], start: number): boolean {
+  let end = start + 1;
+  while (end < lines.length && !lines[end]!.startsWith('## ')) end++;
+  const scratch: ExperimentTemplate = { custom_fields: {} };
+  const content = lines.slice(start + 1, end).join('\n') + '\n';
+  return applySection(scratch, lines[start]!.replace('## ', '').trim(), content);
+}
+
+/** True when the last entry of the timeline in `lines[from, to)` is a comment with no text. */
+function lastCommentIsEmpty(lines: string[], from: number, to: number): boolean {
+  try {
+    const last = parseTimeline(lines.slice(from, to).join('\n')).at(-1);
+    return last?.action === 'comment' && !last.note?.trim();
+  } catch {
+    // Invalid entries are reported when the timeline is parsed for real.
+    return false;
+  }
 }
 
 // Section values are plain text, unlike YAML frontmatter. The API types

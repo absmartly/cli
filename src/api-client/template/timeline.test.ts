@@ -290,7 +290,7 @@ time: 2024-03-02T09:00:00Z
 https://example.com
 `);
     expect(timelineSectionWarnings(entries, ['jira', 'Description'])).toEqual([
-      '"## JIRA" inside the timeline comment at 2024-03-02T09:00:00Z is read as note text; move that section above ## Timeline',
+      '"## JIRA" inside the timeline comment at 2024-03-02T09:00:00Z is kept as comment text; if it is a template section, move it above ## Timeline',
     ]);
   });
 });
@@ -384,5 +384,62 @@ conversion looked flat
       { action: 'comment', time: '2020-01-02T09:00:00Z', note: 'Review notes:' },
     ]);
     expect(template.timeline_end_section).toBe('Metrics');
+  });
+
+  it('keeps a known heading in the last comment when it would leave the comment empty', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+
+### comment
+time: 2020-01-02T09:00:00Z
+## Metrics
+flat
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    expect(template.timeline).toEqual([
+      { action: 'create', time: '2020-01-01T09:00:00Z' },
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: '## Metrics\nflat' },
+    ]);
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+    expect(template.timeline_end_section).toBeUndefined();
+  });
+
+  it('does not record a used section that ends the timeline', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
+    expect(template.timeline_end_section).toBeUndefined();
   });
 });

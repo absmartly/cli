@@ -1,5 +1,4 @@
 import type { APIClient } from '../../api-client/api-client.js';
-import type { ExperimentTemplate } from '../../api-client/template/parser.js';
 import {
   buildPayloadFromTemplate,
   MAX_TEMPLATE_SEARCHES,
@@ -12,6 +11,7 @@ import {
 } from '../../api-client/payload/import-timestamps.js';
 import { assertImportableType, toImportBody } from '../../api-client/payload/import-body.js';
 import { timelineSectionWarnings } from '../../api-client/template/timeline.js';
+import { KNOWN_BODY_SECTIONS, type ExperimentTemplate } from '../../api-client/template/parser.js';
 import { resolveBySearch } from '../../api-client/payload/search-resolver.js';
 import { resolveByName } from '../../api-client/payload/resolver.js';
 
@@ -102,10 +102,16 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
     warnings: [
       ...warnings,
       ...createWarnings,
-      ...timelineSectionWarnings(template.timeline ?? [], customSectionTitles ?? []),
+      ...timelineSectionWarnings(template.timeline ?? [], [
+        ...KNOWN_BODY_SECTIONS,
+        ...(customSectionTitles ?? []),
+      ]),
+      // Only when the ending section sets no template field: its text is then
+      // in neither the last entry nor the template.
       ...(template.timeline_end_section && !params.timestampsOverride
         ? [
-            `The timeline ends at "## ${template.timeline_end_section}"; that heading and the text after it are read as a template section, not as part of the last timeline entry`,
+            `The timeline ends at "## ${template.timeline_end_section}", which sets no template field; ` +
+              'its text is not part of the last timeline entry and is ignored',
           ]
         : []),
     ],

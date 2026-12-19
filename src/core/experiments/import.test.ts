@@ -127,7 +127,7 @@ https://example.com
 `);
     const request = await buildImportRequest(client, { template: withJira });
     expect(request.warnings).toContain(
-      '"## JIRA" inside the timeline create at 2020-01-01T09:00:00Z is read as note text; move that section above ## Timeline'
+      '"## JIRA" inside the timeline create at 2020-01-01T09:00:00Z is kept as comment text; if it is a template section, move it above ## Timeline'
     );
   });
 
@@ -146,8 +146,76 @@ flat
 `);
     const request = await buildImportRequest(client, { template: endsAtMetrics });
     expect(request.warnings).toContain(
-      'The timeline ends at "## Metrics"; that heading and the text after it are read as a template section, not as part of the last timeline entry'
+      'The timeline ends at "## Metrics", which sets no template field; its text is not part of the last timeline entry and is ignored'
     );
     expect(request.warnings.some((w) => w.includes('timeline_end_section'))).toBe(false);
+  });
+
+  it('gives no timeline warning for the normal layout with Variants after the timeline', async () => {
+    const { client } = stub();
+    const normal = parseExperimentMarkdown(`---
+name: exp
+---
+## Timeline
+### create
+time: 2020-01-01T09:00:00Z
+user: 7
+
+### comment
+time: 2020-01-02T09:00:00Z
+user: 7
+Looks fine.
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    const request = await buildImportRequest(client, { template: normal });
+    expect(request.warnings).toEqual([]);
+    expect((request.body.variants as Array<{ name: string }>).map((v) => v.name)).toEqual([
+      'a',
+      'b',
+    ]);
+  });
+
+  it('warns when a known section heading is kept inside a timeline note', async () => {
+    const { client } = stub();
+    const kept = parseExperimentMarkdown(`---
+name: exp
+---
+## Timeline
+### create
+time: 2020-01-01T09:00:00Z
+user: 7
+
+### comment
+time: 2020-01-02T09:00:00Z
+user: 7
+## Metrics
+flat
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    const request = await buildImportRequest(client, { template: kept });
+    expect(request.body.timestamps).toMatchObject({
+      comment: [{ note: '## Metrics\nflat' }],
+    });
+    expect(request.warnings).toEqual([
+      '"## Metrics" inside the timeline comment at 2020-01-02T09:00:00Z is kept as comment text; if it is a template section, move it above ## Timeline',
+    ]);
   });
 });
