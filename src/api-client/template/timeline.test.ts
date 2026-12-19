@@ -108,6 +108,28 @@ user: this is text, not metadata
     ]);
   });
 
+  it('keeps an action-named heading without a time inside the note', () => {
+    const entries = parseTimeline(`
+### comment
+time: 2024-03-04T09:00:00Z
+Plan:
+### Stop
+Stop when the guardrail moves.
+
+### stop
+reason: data_issue
+time: 2024-03-05T09:00:00Z
+`);
+    expect(entries).toEqual([
+      {
+        action: 'comment',
+        time: '2024-03-04T09:00:00Z',
+        note: 'Plan:\n### Stop\nStop when the guardrail moves.',
+      },
+      { action: 'stop', time: '2024-03-05T09:00:00Z', reason: 'data_issue' },
+    ]);
+  });
+
   it('joins a note: line with the body text', () => {
     const [entry] = parseTimeline(`
 ### start
@@ -187,5 +209,44 @@ still a comment
         note: '## Not a section\n### Hypothesis\nstill a comment',
       },
     ]);
+  });
+
+  it('ends the timeline at a later Variants section', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2024-03-01T09:00:00Z
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    expect(template.timeline).toEqual([{ action: 'create', time: '2024-03-01T09:00:00Z' }]);
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  });
+
+  it('treats a custom section titled Timeline as custom fields', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### Launch window
+
+Q3
+`);
+    expect(template.timeline).toBeUndefined();
+    expect(template.custom_fields).toEqual({ 'Launch window': 'Q3' });
   });
 });

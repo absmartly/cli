@@ -8,7 +8,11 @@ import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
-import { analysisTypeResetFields, withAnalysisReset } from '../../api-client/payload/analysis.js';
+import {
+  analysisTypeResetFields,
+  groupSequentialDefaultsFor,
+  withAnalysisReset,
+} from '../../api-client/payload/analysis.js';
 
 export interface UpdateExperimentParams {
   experimentId: ExperimentId;
@@ -61,6 +65,15 @@ export async function buildUpdateChanges(
   if (params.analysisType) {
     Object.assign(changes, analysisTypeResetFields(params.analysisType));
     changes.analysis_type = params.analysisType;
+    if (params.analysisType === 'group_sequential') {
+      const stored = await client.getExperiment(params.experimentId);
+      if (stored.analysis_type !== 'group_sequential') {
+        Object.assign(
+          changes,
+          groupSequentialDefaultsFor(stored as Record<string, unknown>, changes)
+        );
+      }
+    }
   }
   if (params.requiredAlpha) changes.required_alpha = params.requiredAlpha;
   if (params.requiredPower) changes.required_power = params.requiredPower;

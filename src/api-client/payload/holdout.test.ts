@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   applyHoldoutFields,
   applyHoldoutParticipation,
+  resolveHoldoutIds,
   hasHoldoutInput,
   parseHoldoutParticipation,
   type HoldoutInput,
@@ -228,5 +229,31 @@ describe('applyHoldoutParticipation', () => {
     expect(() => applyHoldoutParticipation({ type: 'test' }, twice, ids)).toThrow(
       /listed more than once/
     );
+  });
+});
+
+describe('resolveHoldoutIds', () => {
+  it('passes numeric refs through and picks the latest iteration of a named holdout', async () => {
+    const search = async (name: string) =>
+      name === 'Global'
+        ? [
+            { id: 30, name: 'Global' },
+            { id: 41, name: 'Global' },
+            { id: 50, name: 'Global holdout 2' },
+          ]
+        : [];
+    const ids = await resolveHoldoutIds(parseHoldoutParticipation(['12:in', 'Global:out']), search);
+    expect([...ids]).toEqual([
+      ['12', 12],
+      ['Global', 41],
+    ]);
+  });
+
+  it('rejects a name with no exact holdout match', async () => {
+    await expect(
+      resolveHoldoutIds(parseHoldoutParticipation(['Checkout:out']), async () => [
+        { id: 3, name: 'Checkout v2' },
+      ])
+    ).rejects.toThrow(/Holdout "Checkout" not found/);
   });
 });

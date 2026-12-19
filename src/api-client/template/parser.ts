@@ -1,7 +1,8 @@
 import { splitFrontmatter } from './frontmatter.js';
-import { parseTimeline, type TimelineEntry } from './timeline.js';
+import { looksLikeTimeline, parseTimeline, type TimelineEntry } from './timeline.js';
 
 export const TIMELINE_SECTION = 'Timeline';
+const TIMELINE_TERMINATORS = new Set(['## Variants', '## Audience']);
 import {
   findJsonFenceBody,
   matchCustomFields,
@@ -117,12 +118,19 @@ export function parseExperimentMarkdown(
   const lines = markdownContent.split('\n');
   let timelineContent: string | undefined;
 
-  for (const [index, line] of lines.entries()) {
-    // The timeline runs to the end of the template so comment notes can hold
-    // their own markdown headings.
-    if (line.trim() === `## ${TIMELINE_SECTION}`) {
-      timelineContent = lines.slice(index + 1).join('\n');
-      break;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    // A `## Timeline` whose body starts with an action heading is the import
+    // timeline (a custom section titled Timeline holds `### <field>` instead).
+    // Comment notes may hold their own `##` headings, so it runs until the
+    // next Variants or Audience section, or the end of the template.
+    if (line.trim() === `## ${TIMELINE_SECTION}` && looksLikeTimeline(lines.slice(index + 1))) {
+      const end = lines.findIndex((next, i) => i > index && TIMELINE_TERMINATORS.has(next.trim()));
+      const stop = end === -1 ? lines.length : end;
+      timelineContent = lines.slice(index + 1, stop).join('\n');
+      currentSection = '';
+      index = stop - 1;
+      continue;
     }
     if (line.startsWith('## ')) {
       currentSection = line.replace('## ', '').trim();

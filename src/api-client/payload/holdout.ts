@@ -197,3 +197,25 @@ export function applyHoldoutParticipation(
     return { holdout_experiment_id: id, mode };
   });
 }
+
+/**
+ * Resolves holdout participation refs to experiment IDs. Names only match
+ * holdouts (a same-named test is never picked) and exact names are required;
+ * numeric refs are used as given. Searches run concurrently.
+ */
+export async function resolveHoldoutIds(
+  entries: HoldoutParticipationEntry[],
+  searchHoldouts: (name: string) => Promise<Array<{ id: number; name: string }>>
+): Promise<Map<string, number>> {
+  const refs = [...new Set(entries.map((entry) => entry.holdout))];
+  const resolved = await Promise.all(
+    refs.map(async (ref): Promise<[string, number]> => {
+      if (/^[1-9]\d*$/.test(ref) && Number.isSafeInteger(Number(ref))) return [ref, Number(ref)];
+      const matches = (await searchHoldouts(ref)).filter((h) => h.name === ref);
+      if (matches.length === 0) throw new Error(`Holdout "${ref}" not found`);
+      // Every iteration shares the name; the participation names the latest.
+      return [ref, Math.max(...matches.map((h) => h.id))];
+    })
+  );
+  return new Map(resolved);
+}

@@ -159,3 +159,26 @@ export function withAnalysisReset(payload: Record<string, unknown>): Record<stri
   }
   return { ...reset, ...payload };
 }
+
+/**
+ * Group-sequential defaults for an experiment switching to group_sequential,
+ * filling only the settings `stored` (the experiment being updated) lacks.
+ * The max duration default is skipped when an MDE is set, as on create.
+ */
+export function groupSequentialDefaultsFor(
+  stored: Record<string, unknown>,
+  changes: Record<string, unknown>
+): Record<string, string> {
+  const current = { ...stored, ...changes };
+  const defaults: Record<string, string> = {};
+  const fill = (field: string, value: string) => {
+    if (current[field] == null || current[field] === '') defaults[field] = value;
+  };
+  fill('group_sequential_futility_type', DEFAULT_FUTILITY_TYPE);
+  fill('group_sequential_min_analysis_interval', DEFAULT_MIN_ANALYSIS_INTERVAL);
+  fill('group_sequential_first_analysis_interval', DEFAULT_FIRST_ANALYSIS_INTERVAL);
+  if (current.minimum_detectable_effect == null || current.minimum_detectable_effect === '') {
+    fill('group_sequential_max_duration_interval', DEFAULT_MAX_DURATION_INTERVAL);
+  }
+  return defaults;
+}

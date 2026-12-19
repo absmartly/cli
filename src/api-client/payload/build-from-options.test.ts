@@ -109,7 +109,6 @@ describe('buildPayloadFromOptions', () => {
       {
         name: 'sb',
         type: 'test',
-        unitType: 1,
         guardrailMetrics: 'clicks',
         randomizationType: 'switchback',
         switchback: {
@@ -167,7 +166,7 @@ describe('buildPayloadFromOptions', () => {
 
   it('resolves --holdout-participation with the client', async () => {
     const client = {
-      resolveExperimentId: async (ref: string) => (ref === 'Global' ? 30 : Number(ref)),
+      searchHoldouts: async (q: string) => (q === 'Global' ? [{ id: 30, name: 'Global' }] : []),
       listCustomSectionFields: async () => [],
     };
     const data = await buildPayloadFromOptions(
@@ -191,5 +190,16 @@ describe('buildPayloadFromOptions', () => {
       { name: 'held_out', variant: 0, config: '{"a":0}' },
       { name: 'normal', variant: 1, config: '{"a":1}' },
     ]);
+  });
+
+  it('rejects --unit-type and --audience on a switchback', async () => {
+    await expect(
+      buildPayloadFromOptions({
+        name: 'sb',
+        type: 'test',
+        randomizationType: 'switchback',
+        audience: '{}',
+      })
+    ).rejects.toThrow(/do not apply to switchback experiments/);
   });
 });

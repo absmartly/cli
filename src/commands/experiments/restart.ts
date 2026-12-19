@@ -11,6 +11,7 @@ import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { readTemplateFile } from '../../lib/template/parser.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
+import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentIdOrName } from './resolve-id.js';
 import { getDefaultType } from './default-type.js';
@@ -81,7 +82,7 @@ restartCommand.action(
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`Warning: ${warning}`));
       }
-      changes = result.payload as Partial<ExperimentInput>;
+      changes = withAnalysisReset(result.payload) as Partial<ExperimentInput>;
     } else {
       const built = await buildRestartChanges(client, params);
       for (const warning of built.warnings) {

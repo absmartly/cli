@@ -52,6 +52,7 @@ describe('toImportBody', () => {
     for (const key of IMPORT_REMOVED_FIELDS) {
       if (key !== 'iteration') expect(body).not.toHaveProperty(key);
     }
+    expect(Object.keys(body).filter((k) => k.startsWith('holdout_'))).toEqual([]);
     expect(body).not.toHaveProperty('state');
   });
 
@@ -105,6 +106,8 @@ describe('toImportBody', () => {
       [{ seed: '12a' }, /seed must be a signed 64-bit integer/],
       [{ trafficSeed: '1'.repeat(20) }, /traffic_seed must be a signed 64-bit integer/],
       [{ datasourceId: 0 }, /datasource_id must be a positive integer/],
+      [{ seed: 1234567890123456789 }, /seed must be a string; quote it/],
+      [{ source: 42 }, /source must be a string; quote it/],
       [{ state: 'full_on' }, /state must be one of: created, ready, development, running, stopped/],
     ];
     for (const [overrides, error] of bad) {

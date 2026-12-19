@@ -7,10 +7,11 @@ import {
   type BuildPayloadResult,
 } from '../payload/builder.js';
 import { resolveBySearch } from '../payload/search-resolver.js';
+import { resolveHoldoutIds } from '../payload/holdout.js';
 
 // Template content can be untrusted (the /mcp endpoint), and every distinct
 // metric or owner name costs one search request.
-const MAX_TEMPLATE_SEARCHES = 100;
+export const MAX_TEMPLATE_SEARCHES = 100;
 
 export async function buildPayloadFromTemplate(
   client: APIClient,
@@ -27,13 +28,9 @@ export async function buildPayloadFromTemplate(
 
   const ownerRefs = template.owners ?? [];
 
-  const holdoutRefs = templateHoldoutParticipation(template).map((entry) => entry.holdout);
-  if (holdoutRefs.length > MAX_TEMPLATE_SEARCHES) {
+  const participation = templateHoldoutParticipation(template);
+  if (participation.length > MAX_TEMPLATE_SEARCHES) {
     throw new Error(`Template lists more than ${MAX_TEMPLATE_SEARCHES} holdouts`);
-  }
-  const holdoutIds = new Map<string, number>();
-  for (const ref of new Set(holdoutRefs)) {
-    holdoutIds.set(ref, await client.resolveExperimentId(ref));
   }
 
   const [
@@ -45,6 +42,7 @@ export async function buildPayloadFromTemplate(
     teams,
     experimentTags,
     switchbackClusters,
+    holdoutIds,
   ] = await Promise.all([
     client.listApplications(),
     client.listUnitTypes(),
@@ -63,9 +61,12 @@ export async function buildPayloadFromTemplate(
       : Promise.resolve([]),
     template.teams?.length ? client.listTeams() : Promise.resolve([]),
     template.tags?.length ? client.listExperimentTags() : Promise.resolve([]),
-    template.randomization_type === 'switchback'
-      ? client.listSwitchbackClusters()
+    template.randomization_type === 'switchback' && template.switchback_cluster != null
+      ? resolveBySearch([String(template.switchback_cluster)], (search) =>
+          client.listSwitchbackClusters({ search })
+        )
       : Promise.resolve([]),
+    resolveHoldoutIds(participation, (search) => client.searchHoldouts(search)),
   ]);
 
   return buildExperimentPayload(

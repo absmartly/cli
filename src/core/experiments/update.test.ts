@@ -122,6 +122,40 @@ describe('update', () => {
       expect(changes.minimum_detectable_effect).toBeNull();
     });
 
+    it('fills group_sequential defaults when switching from fixed_horizon', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'fixed_horizon',
+        minimum_detectable_effect: '5',
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes).toMatchObject({
+        analysis_type: 'group_sequential',
+        group_sequential_futility_type: 'binding',
+        group_sequential_min_analysis_interval: '1d',
+        group_sequential_first_analysis_interval: '7d',
+      });
+      expect(changes).not.toHaveProperty('group_sequential_max_duration_interval');
+    });
+
+    it('keeps stored settings when the experiment is already group_sequential', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'group_sequential',
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes).toEqual({
+        analysis_type: 'group_sequential',
+        fully_sequential_max_duration_interval: null,
+      });
+    });
+
     it('maps percentages to slash-separated format', async () => {
       const { changes } = await buildUpdateChanges(mockClient as any, {
         ...baseParams,

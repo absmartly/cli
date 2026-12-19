@@ -74,7 +74,7 @@ interface CustomFieldResult {
 
 type LookupUser = NonNullable<ResolverContext['users']>[number];
 
-interface UserLookup {
+export interface UserLookup {
   /** First user, in input order, whose lowercased email equals `ref`. */
   byEmail(ref: string): LookupUser | undefined;
   /** Users whose lowercased email or "first last" equals `ref`, in input order. */
@@ -85,7 +85,13 @@ interface UserLookup {
  * Indexes users once so resolving each template reference is a map lookup
  * rather than a scan of every user (which was quadratic in owners x users).
  */
-function indexUsers(users: ResolverContext['users']): UserLookup {
+/** Users matching an email, "First Last" or "Name <email>" reference. */
+export function matchUserRef(lookup: UserLookup, ref: string): LookupUser[] {
+  const raw = ref.trim();
+  return lookup.matching((extractAngleBracketed(raw) ?? raw).toLowerCase());
+}
+
+export function indexUsers(users: ResolverContext['users']): UserLookup {
   const byEmail = new Map<string, LookupUser>();
   const byEmailOrName = new Map<string, LookupUser[]>();
   for (const u of users ?? []) {
@@ -527,9 +533,7 @@ export async function buildExperimentPayload(
       if (!isNaN(asInt) && String(asInt) === String(ownerRef).trim()) {
         resolvedOwners.push({ user_id: asInt });
       } else {
-        const raw = String(ownerRef).trim();
-        const ref = (extractAngleBracketed(raw) ?? raw).toLowerCase();
-        const matches = userLookup.matching(ref);
+        const matches = matchUserRef(userLookup, String(ownerRef));
         if (matches.length === 1) {
           resolvedOwners.push({ user_id: matches[0]!.id });
         } else if (matches.length > 1) {

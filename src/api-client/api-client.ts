@@ -1,4 +1,3 @@
-import type { ScreenshotData } from './template/screenshot.js';
 import { APIError } from './http-client.js';
 import { extractAngleBracketed } from '../lib/utils/linear-match.js';
 import type { HttpClient, HttpRequestConfig, HttpResponse } from './http-client.js';
@@ -278,21 +277,6 @@ export class APIClient {
       experiment_note?: unknown;
       errors?: string[];
     };
-  }
-
-  async uploadVariantScreenshot(file: ScreenshotData): Promise<{ id: number }> {
-    const response = await this.request('POST', '/file_uploads/variant_screenshots', {
-      data: { file },
-    });
-    const uploaded = this.validateEntityResponse<{ id: number }>(
-      response,
-      'file',
-      'uploadVariantScreenshot'
-    );
-    if (!Number.isSafeInteger(uploaded.id) || uploaded.id < 1) {
-      throw new Error('Screenshot upload response is missing a valid file ID');
-    }
-    return uploaded;
   }
 
   async updateExperiment(
@@ -645,6 +629,11 @@ export class APIClient {
     if (params) data.params = params;
     const response = await this.request('POST', `/experiments/${id}/request_update`, { data });
     this.validateOkResponse(response, 'requestExperimentUpdate');
+  }
+
+  /** Holdouts whose name matches `query` (search is a substring match). */
+  async searchHoldouts(query: string, items = 50): Promise<Experiment[]> {
+    return this.listExperiments({ search: query, type: 'holdout', items });
   }
 
   async searchExperiments(query: string, items = 50): Promise<Experiment[]> {
@@ -1973,6 +1962,7 @@ export class APIClient {
         ids,
         sort,
         sort_asc: asc ? 'true' : desc ? 'false' : undefined,
+        // This endpoint names the flag include_archived (SwitchbackClusterController).
         include_archived: archived ? 'true' : undefined,
       },
     });
@@ -2170,8 +2160,11 @@ export class APIClient {
     this.validateOkResponse(response, 'deleteCorsOrigin');
   }
 
-  async listDatasources(options: { items?: number; page?: number } = {}): Promise<unknown[]> {
+  async listDatasources(
+    options: { items?: number; page?: number; search?: string } = {}
+  ): Promise<unknown[]> {
     const params: Record<string, string> = {};
+    if (options.search) params.search = options.search;
     if (options.items !== undefined) params.items = String(options.items);
     if (options.page !== undefined) params.page = String(options.page);
     const response = await this.request('GET', '/datasources', { params });

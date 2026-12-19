@@ -5,6 +5,7 @@ import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 
 export const VALID_RESTART_REASONS = [
   'hypothesis_rejected',
@@ -73,7 +74,7 @@ export async function buildRestartChanges(
       params.asType || params.defaultType
     );
     warnings.push(...result.warnings);
-    changes = result.payload as Partial<ExperimentInput>;
+    changes = withAnalysisReset(result.payload) as Partial<ExperimentInput>;
   }
 
   if (params.customFieldValues && Object.keys(params.customFieldValues).length > 0) {

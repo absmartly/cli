@@ -30,7 +30,7 @@ function stub() {
     listCustomSectionFields: vi.fn().mockResolvedValue([]),
     listUsers: vi.fn().mockResolvedValue([{ id: 8, email: 'ann@example.com' }]),
     getCurrentUser: vi.fn().mockResolvedValue({ id: 7 }),
-    uploadVariantScreenshot: vi.fn().mockResolvedValue({ id: 13 }),
+    uploadFile: vi.fn().mockResolvedValue({ id: 13 }),
     importExperiment: vi.fn().mockResolvedValue({
       ok: true,
       experiment: { id: 5, name: 'checkout_history', iteration: 2 },
@@ -63,7 +63,10 @@ describe('historical experiment import', () => {
     });
     expect(request.body).not.toHaveProperty('state');
     await importExperiment(client, request);
-    expect(mock.uploadVariantScreenshot).toHaveBeenCalledOnce();
+    expect(mock.uploadFile).toHaveBeenCalledWith(
+      'variant_screenshots',
+      expect.objectContaining({ content_type: 'image/gif' })
+    );
     expect(mock.importExperiment).toHaveBeenCalledWith(
       expect.objectContaining({
         variant_screenshots: [
@@ -85,7 +88,7 @@ describe('historical experiment import', () => {
     await importExperiment(client, request, true);
     expect(mock.getCurrentUser).not.toHaveBeenCalled();
     expect(mock.listUsers).not.toHaveBeenCalled();
-    expect(mock.uploadVariantScreenshot).not.toHaveBeenCalled();
+    expect(mock.uploadFile).not.toHaveBeenCalled();
     expect(mock.importExperiment).toHaveBeenCalledWith(
       expect.objectContaining({
         state: 'created',

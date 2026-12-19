@@ -122,9 +122,12 @@ export function parseTimeline(content: string): TimelineEntry[] {
     if (current) entries.push(parseEntry(current.action, current.lines, entries.length + 1));
   };
 
-  for (const line of content.split('\n')) {
+  const lines = content.split('\n');
+  for (const [index, line] of lines.entries()) {
     const action = actionOf(line);
-    if (action) {
+    // Inside an entry, an action-named heading only starts a new entry when
+    // its metadata has a time; otherwise it is a heading in the note text.
+    if (action && (!current || startsWithTime(lines, index + 1))) {
       flush();
       current = { action, lines: [] };
     } else if (current) {
@@ -137,4 +140,23 @@ export function parseTimeline(content: string): TimelineEntry[] {
   }
   flush();
   return entries;
+}
+
+/** True when the metadata block starting at `from` contains a `time:` line. */
+function startsWithTime(lines: string[], from: number): boolean {
+  let index = from;
+  while (index < lines.length && lines[index]!.trim() === '') index++;
+  for (; index < lines.length; index++) {
+    const match = METADATA_LINE.exec(lines[index]!.trim());
+    const key = match?.[1]?.toLowerCase();
+    if (!key || !METADATA_KEYS.has(key)) return false;
+    if (key === 'time') return true;
+  }
+  return false;
+}
+
+/** True when a `## Timeline` section body is a timeline (starts with an action heading). */
+export function looksLikeTimeline(lines: string[]): boolean {
+  const first = lines.find((line) => line.trim() !== '');
+  return first !== undefined && actionOf(first) !== undefined;
 }

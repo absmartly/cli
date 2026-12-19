@@ -1,15 +1,18 @@
 import type { APIClient } from '../../api-client/api-client.js';
 import type { ExperimentTemplate } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
+import {
+  buildPayloadFromTemplate,
+  MAX_TEMPLATE_SEARCHES,
+} from '../../api-client/template/build-from-template.js';
+import { indexUsers, matchUserRef } from '../../api-client/payload/builder.js';
 import {
   buildImportTimestamps,
   timelineUserRefs,
   type ImportTimestamps,
 } from '../../api-client/payload/import-timestamps.js';
-import { toImportBody } from '../../api-client/payload/import-body.js';
+import { assertImportableType, toImportBody } from '../../api-client/payload/import-body.js';
 import { resolveBySearch } from '../../api-client/payload/search-resolver.js';
 import { resolveByName } from '../../api-client/payload/resolver.js';
-import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
 
 export interface ImportExperimentParams {
   template: ExperimentTemplate;
@@ -27,8 +30,8 @@ export interface ImportExperimentParams {
 export async function buildImportRequest(client: APIClient, params: ImportExperimentParams) {
   const { template } = params;
   const type = template.type ?? params.defaultType ?? 'test';
-  if (type === 'holdout')
-    throw new Error('Holdouts cannot be imported; create them with abs experiments create');
+  // Checked before any lookup request; toImportBody checks the built body too.
+  assertImportableType(type);
   if (!template.name?.trim()) throw new Error('The import template needs an experiment name');
   const warnings: string[] = [];
   let timestamps = params.timestampsOverride;
@@ -39,23 +42,19 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
     const refs = timelineUserRefs(entries);
     const [users, currentUser] = await Promise.all([
       resolveBySearch(refs, (search) => client.listUsers({ search, includeArchived: true }), {
-        maxSearches: 108,
+        maxSearches: MAX_TEMPLATE_SEARCHES,
       }),
       entries.some((entry) => !entry.user) || !entries.some((entry) => entry.action === 'create')
         ? client.getCurrentUser()
         : undefined,
     ]);
+    const userLookup = indexUsers(users);
     const built = buildImportTimestamps(entries, {
       now: params.now ?? new Date(),
       defaultUserId: currentUser?.id ?? 0,
       resolveUser(ref) {
         if (/^[1-9]\d*$/.test(ref) && Number.isSafeInteger(Number(ref))) return Number(ref);
-        const term = (extractAngleBracketed(ref) ?? ref).trim().toLowerCase();
-        const matches = users.filter(
-          (u) =>
-            u.email?.toLowerCase() === term ||
-            `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim().toLowerCase() === term
-        );
+        const matches = matchUserRef(userLookup, ref);
         if (matches.length !== 1)
           throw new Error(
             `Timeline user "${ref}" ${matches.length ? 'matches multiple users; use an email or ID' : 'was not found'}`
@@ -72,7 +71,10 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
     : /^\d+$/.test(datasource)
       ? Number(datasource)
       : resolveByName(
-          (await client.listDatasources()) as Array<{ id: number; name: string }>,
+          (await client.listDatasources({ search: datasource })) as Array<{
+            id: number;
+            name: string;
+          }>,
           datasource,
           'Datasource'
         ).id;
@@ -106,7 +108,10 @@ export async function importExperiment(
   const references = [...(body.variant_screenshots as unknown[])];
   if (!dryRun) {
     for (const { file, ...screenshot } of pendingScreenshots) {
-      const uploaded = await client.uploadVariantScreenshot(file);
+      const uploaded = await client.uploadFile('variant_screenshots', file);
+      if (!Number.isSafeInteger(uploaded.id) || uploaded.id < 1) {
+        throw new Error('Screenshot upload response is missing a valid file ID');
+      }
       references.push({ ...screenshot, screenshot_file_upload_id: uploaded.id });
     }
   }

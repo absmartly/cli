@@ -1,5 +1,6 @@
 import { buildSecondaryMetrics } from './metrics-builder.js';
 import { parseCSV } from './parse-csv.js';
+import { resolveBySearch } from './search-resolver.js';
 import { parseScreenshotEntries } from './screenshot-parser.js';
 import type { APIClient } from '../api-client.js';
 import {
@@ -24,6 +25,7 @@ import {
   applyHoldoutParticipation,
   hasHoldoutInput,
   parseHoldoutParticipation,
+  resolveHoldoutIds,
   type HoldoutInput,
 } from './holdout.js';
 
@@ -81,6 +83,11 @@ export async function buildPayloadFromOptions(
   }
   if (input.type !== 'holdout' && input.holdout && hasHoldoutInput(input.holdout)) {
     throw new Error('Holdout options need --type holdout');
+  }
+  if (isSwitchback(input.randomizationType) && (input.unitType || input.audience)) {
+    throw new Error(
+      '--unit-type and --audience do not apply to switchback experiments; the unit type comes from the switchback cluster'
+    );
   }
   if (isSwitchback(input.randomizationType) && !client) {
     throw new Error('Switchback experiments need an API client to resolve the cluster');
@@ -189,19 +196,20 @@ export async function buildPayloadFromOptions(
     }
 
     if (isSwitchback(input.randomizationType)) {
-      applySwitchbackFields(data, input.switchback ?? {}, await client.listSwitchbackClusters(), {
+      const clusterRef = input.switchback?.cluster;
+      const clusters = clusterRef
+        ? await resolveBySearch([clusterRef], (search) => client.listSwitchbackClusters({ search }))
+        : [];
+      applySwitchbackFields(data, input.switchback ?? {}, clusters, {
         explicitAnalysisType: input.analysisType,
         explicitSecondaryAnalysisType: input.secondaryMetricAnalysisType,
       });
     }
 
     const participation = parseHoldoutParticipation(input.holdoutParticipation ?? []);
-    const holdoutIds = new Map<string, number>();
-    for (const { holdout } of participation) {
-      if (!holdoutIds.has(holdout)) {
-        holdoutIds.set(holdout, await client.resolveExperimentId(holdout));
-      }
-    }
+    const holdoutIds = await resolveHoldoutIds(participation, (search) =>
+      client.searchHoldouts(search)
+    );
     applyHoldoutParticipation(data, participation, holdoutIds);
 
     const customFields = await client.listCustomSectionFields();

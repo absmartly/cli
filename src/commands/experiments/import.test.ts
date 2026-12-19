@@ -53,7 +53,7 @@ describe('experiments import command', () => {
     listCustomSectionFields: vi.fn().mockResolvedValue([]),
     listUsers: vi.fn().mockResolvedValue([]),
     getCurrentUser: vi.fn().mockResolvedValue({ id: 1 }),
-    uploadVariantScreenshot: vi.fn().mockResolvedValue({ id: 44 }),
+    uploadFile: vi.fn().mockResolvedValue({ id: 44 }),
     importExperiment: vi.fn().mockResolvedValue({
       ok: true,
       experiment: { id: 9, name: 'history', iteration: 1, state: 'running' },
@@ -93,7 +93,10 @@ describe('experiments import command', () => {
       '--source',
       'legacy-tool',
     ]);
-    expect(mockClient.uploadVariantScreenshot).toHaveBeenCalledOnce();
+    expect(mockClient.uploadFile).toHaveBeenCalledWith(
+      'variant_screenshots',
+      expect.objectContaining({ file_name: 'treatment.gif' })
+    );
     const body = mockClient.importExperiment.mock.calls[0]![0];
     expect(body).toMatchObject({
       name: 'history',
@@ -114,7 +117,7 @@ describe('experiments import command', () => {
       new DryRunError('POST', '/experiments/import')
     );
     await importCommand.parseAsync(['node', 'test', '--from-file', tmpFile]);
-    expect(mockClient.uploadVariantScreenshot).not.toHaveBeenCalled();
+    expect(mockClient.uploadFile).not.toHaveBeenCalled();
     expect(mockClient.importExperiment.mock.calls[0]![0].variant_screenshots).toEqual([]);
     const stderr = consoleErrorSpy.mock.calls.flat().join(' ');
     expect(stderr).toContain('1 variant screenshot(s) would be uploaded');
