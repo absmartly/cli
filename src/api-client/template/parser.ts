@@ -34,6 +34,13 @@ function nextTerminator(lines: string[], from: number): number {
   return index;
 }
 
+/** Index of the next `## ` heading at or after `from` (or lines.length). */
+function nextHeading(lines: string[], from: number): number {
+  let index = from;
+  while (index < lines.length && !lines[index]!.startsWith('## ')) index++;
+  return index;
+}
+
 /** Index of the line that ends a timeline starting at `from` (or lines.length). */
 function timelineEnd(lines: string[], from: number): number {
   for (let index = nextTerminator(lines, from); index < lines.length; ) {
@@ -173,12 +180,14 @@ export function parseExperimentMarkdown(
       let stop = timelineEnd(lines, index + 1);
       // A known heading that would leave the last comment empty (its text then
       // lost) and that sets no template field is that comment's text instead.
+      // It runs only to the next `## ` heading of any kind, so a custom section
+      // after it stays a custom section.
       if (
         stop < lines.length &&
         !sectionIsUsed(lines, stop) &&
         lastCommentIsEmpty(lines, index + 1, stop)
       ) {
-        stop = nextTerminator(lines, stop + 1);
+        stop = nextHeading(lines, stop + 1);
       }
       if (stop < lines.length && !sectionIsUsed(lines, stop)) {
         template.timeline_end_section = lines[stop]!.trim().slice(3);

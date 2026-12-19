@@ -442,4 +442,43 @@ name: b
     expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
     expect(template.timeline_end_section).toBeUndefined();
   });
+
+  it('extends an empty last comment only to the next heading, keeping a custom section', () => {
+    const template = parseExperimentMarkdown(`---
+name: exp
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+
+### comment
+time: 2020-01-02T09:00:00Z
+
+## Metrics
+
+## JIRA
+
+### JIRA URL
+
+https://x
+
+## Variants
+
+### variant_0
+
+name: a
+
+### variant_1
+
+name: b
+`);
+    expect(template.timeline).toEqual([
+      { action: 'create', time: '2020-01-01T09:00:00Z' },
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: '## Metrics' },
+    ]);
+    expect(template.custom_fields).toEqual({ 'JIRA URL': 'https://x' });
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  });
 });
