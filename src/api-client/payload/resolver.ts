@@ -26,6 +26,13 @@ export interface ResolverContext {
   }>;
 }
 
+/** The ID a reference stands for, or undefined when it is a name. */
+export function numericRef(ref: string): number | undefined {
+  const trimmed = ref.trim();
+  const id = parseInt(trimmed, 10);
+  return String(id) === trimmed && !isNaN(id) ? id : undefined;
+}
+
 export function resolveByName<T extends { id: number; name: string }>(
   items: T[],
   nameOrId: string,
@@ -33,9 +40,9 @@ export function resolveByName<T extends { id: number; name: string }>(
 ): T {
   // YAML reads an unquoted ID as a number.
   const trimmed = String(nameOrId).trim();
-  const asInt = parseInt(trimmed, 10);
+  const asInt = numericRef(trimmed);
 
-  if (!isNaN(asInt) && String(asInt) === trimmed) {
+  if (asInt !== undefined) {
     const byId = items.find((item) => item.id === asInt);
     if (byId) {
       return byId;
@@ -79,8 +86,8 @@ export function createNameResolver<T extends { id: number; name: string }>(
   }
   return (name, label) => {
     const trimmed = name.trim();
-    const id = parseInt(trimmed, 10);
-    if (!isNaN(id) && String(id) === trimmed) {
+    const id = numericRef(trimmed);
+    if (id !== undefined) {
       const match = byId.get(id);
       if (match) return match;
     } else {

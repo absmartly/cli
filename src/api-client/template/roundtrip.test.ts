@@ -900,4 +900,14 @@ describe('switchback cluster identity', () => {
     });
     expect(payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
   });
+
+  it('refuses to export a cluster known only by a name that reads as an ID', async () => {
+    const exported = experimentToMarkdown({
+      id: 1,
+      name: 'sb',
+      randomization_type: 'switchback',
+      switchback_cluster: { name: '7' },
+    } as unknown as Experiment);
+    await expect(exported).rejects.toThrow(/Cannot export switchback cluster "7"/);
+  });
 });

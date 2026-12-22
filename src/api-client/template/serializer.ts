@@ -1,4 +1,5 @@
 import { GROUP_SEQUENTIAL_FIELDS } from '../payload/analysis.js';
+import { numericRef } from '../payload/resolver.js';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { Experiment, Variant } from '../types.js';
@@ -180,7 +181,14 @@ export async function experimentToMarkdown(
     // Names can look like IDs, so the ID is exported when known. A name is
     // always quoted, or YAML would read one such as 001 as a number.
     if (clusterId != null) scalar('switchback_cluster', clusterId);
-    else if (cluster?.name) parts.push(`switchback_cluster: ${JSON.stringify(cluster.name)}\n`);
+    else if (cluster?.name) {
+      if (numericRef(cluster.name) !== undefined) {
+        throw new Error(
+          `Cannot export switchback cluster "${cluster.name}": its ID is unknown and the name would be read as an ID`
+        );
+      }
+      parts.push(`switchback_cluster: ${JSON.stringify(cluster.name)}\n`);
+    }
     if (Array.isArray(exp.switchback_cluster_values)) {
       parts.push(
         `switchback_cluster_values: ${JSON.stringify(exp.switchback_cluster_values.map((value) => String(value)))}\n`
