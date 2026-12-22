@@ -595,7 +595,7 @@ export async function buildExperimentPayload(
       if (!tagByName.has(key)) tagByName.set(key, tag);
     }
     const resolvedTags: Array<{ experiment_tag_id: number }> = [];
-    for (const tagName of template.tags) {
+    for (const tagName of template.tags.map(String)) {
       const tag = tagByName.get(tagName.toLowerCase());
       if (tag) {
         resolvedTags.push({ experiment_tag_id: tag.id });

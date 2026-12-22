@@ -85,7 +85,7 @@ export function createNameResolver<T extends { id: number; name: string }>(
     else byName.set(key, [item]);
   }
   return (name, label) => {
-    const trimmed = name.trim();
+    const trimmed = String(name).trim();
     const id = numericRef(trimmed);
     if (id !== undefined) {
       const match = byId.get(id);

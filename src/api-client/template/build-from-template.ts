@@ -39,9 +39,12 @@ export async function buildPayloadFromTemplate(
     ...(template.secondary_metrics ?? []),
     ...(template.guardrail_metrics ?? []),
     ...(template.exploratory_metrics ?? []),
-  ].filter(Boolean) as string[];
+  ]
+    .filter(Boolean)
+    // YAML reads an unquoted ID as a number.
+    .map(String);
 
-  const ownerRefs = template.owners ?? [];
+  const ownerRefs = (template.owners ?? []).map(String);
 
   const participation = templateHoldoutParticipation(template);
   if (participation.length > MAX_TEMPLATE_SEARCHES) {

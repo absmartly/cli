@@ -186,3 +186,23 @@ describe('archived records outside an import', () => {
     expect(client.listApplications).toHaveBeenCalledWith(undefined);
   });
 });
+
+describe('unquoted numeric references', () => {
+  it('are read as IDs, or as names for tags', async () => {
+    const client = stubClient();
+    client.listExperimentTags.mockResolvedValue([{ id: 3, tag: '7' }]);
+    const { payload, warnings } = await buildPayloadFromTemplate(
+      client as unknown as APIClient,
+      parseExperimentMarkdown(
+        '---\nname: exp\nprimary_metric: 7\nsecondary_metrics: [8]\nguardrail_metrics: [9]\nowners: [7]\ntags: [7]\n---\n'
+      )
+    );
+    expect(payload).toMatchObject({
+      primary_metric: { metric_id: 7 },
+      secondary_metrics: [{ metric_id: 8 }, { metric_id: 9 }],
+      owners: [{ user_id: 7 }],
+      experiment_tags: [{ experiment_tag_id: 3 }],
+    });
+    expect(warnings).toEqual([]);
+  });
+});
