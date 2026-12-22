@@ -3,13 +3,12 @@ import type { ExperimentId } from '../../lib/api/branded-types.js';
 import type { CommandResult } from '../types.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.js';
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { buildTemplateChanges } from './template-changes.js';
 import {
-  GROUP_SEQUENTIAL_FIELDS,
   analysisTypeResetFields,
   groupSequentialDefaultsFor,
   withAnalysisReset,
@@ -59,24 +58,17 @@ export async function buildUpdateChanges(
     const template = parseExperimentMarkdown(params.templateContent, {
       defaultType: params.defaultType,
     });
-    // The file's analysis type wins, but the builder's default does not.
-    const analysisType = template.analysis_type || params.analysisType;
-    const resolved = await buildPayloadFromTemplate(
+    const resolved = await buildTemplateChanges(
       client,
-      analysisType ? { ...template, analysis_type: analysisType } : template,
-      params.defaultType
+      params.experimentId,
+      template,
+      params.defaultType,
+      params.analysisType
     );
     warnings.push(...resolved.warnings);
     filePayload = resolved.payload;
     fileSetsAnalysisType =
       Boolean(template.analysis_type) && filePayload.analysis_type !== undefined;
-    if (params.analysisType && !fileSetsAnalysisType) {
-      // The builder fills in defaults for a new experiment; the ones for this
-      // update depend on what is stored and are worked out below.
-      for (const field of GROUP_SEQUENTIAL_FIELDS) {
-        if (!template[field]) delete filePayload[field];
-      }
-    }
   }
 
   if (params.name !== undefined) changes.name = params.name;

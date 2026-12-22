@@ -1572,7 +1572,7 @@ abs experiments clone 123 --name my-clone
 abs experiments restart 123 --from-file changes.md --reason hypothesis_iteration
 ```
 
-A `clone --from-file` template only needs the fields to change; the rest, including the variant split, comes from the source. If the file changes the number of variants, the source split no longer applies; set `percentages` unless you want the default `50/50`. Variants and custom fields are each replaced as a whole when the file sets any. Changing `analysis_type` drops source settings the new type does not support. For `update`, an `analysis_type` in the file wins over `--analysis-type`.
+A `clone --from-file` template only needs the fields to change; the rest, including the variant split, comes from the source. If the file changes the number of variants, the source split no longer applies; set `percentages` unless you want the default `50/50`. Variants and custom fields are each replaced as a whole when the file sets any. Changing `analysis_type` drops source settings the new type does not support. For `update`, an `analysis_type` in the file wins over `--analysis-type`. A file for `update` or `restart` that sets no analysis type or planning settings leaves the stored ones as they are.
 
 ### Import historical experiments
 

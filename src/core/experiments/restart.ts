@@ -3,8 +3,8 @@ import type { ExperimentId } from '../../lib/api/branded-types.js';
 import type { CommandResult } from '../types.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { buildTemplateChanges } from './template-changes.js';
 import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 
 export const VALID_RESTART_REASONS = [
@@ -79,7 +79,7 @@ export async function buildRestartChanges(
       type: params.asType ? targetType : undefined,
       defaultType: targetType,
     });
-    const result = await buildPayloadFromTemplate(client, newTemplate, targetType);
+    const result = await buildTemplateChanges(client, params.experimentId, newTemplate, targetType);
     warnings.push(...result.warnings);
     changes = withAnalysisReset(result.payload) as Partial<ExperimentInput>;
   }

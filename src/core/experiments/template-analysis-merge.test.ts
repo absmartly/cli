@@ -142,6 +142,50 @@ describe('update with --analysis-type and a file', () => {
   });
 });
 
+describe.each([
+  ['update', buildUpdateChanges],
+  ['restart', buildRestartChanges],
+] as const)('%s with a file that sets no analysis type', (_, build) => {
+  const changesFor = async (fields: string, analysisType = 'group_sequential') =>
+    (
+      await build(
+        {
+          ...client,
+          getExperiment: async () => ({ ...stored, analysis_type: analysisType }),
+        } as never,
+        {
+          experimentId: 1 as ExperimentId,
+          defaultType: 'test',
+          templateContent: `---\nname: exp\n${fields}---\n`,
+        }
+      )
+    ).changes as Record<string, unknown>;
+
+  it('leaves the stored analysis settings alone', async () => {
+    const changes = await changesFor('display_name: New\n');
+    expect(changes.display_name).toBe('New');
+    const analysisKeys = Object.keys(changes).filter((key) =>
+      /^(analysis_type|minimum_detectable_effect|(group|fully)_sequential_.*)$/.test(key)
+    );
+    expect(analysisKeys).toEqual([]);
+  });
+
+  it('applies planning settings to the stored analysis type', async () => {
+    const duration = await changesFor('group_sequential_max_duration_interval: 8w\n');
+    expect(duration).toMatchObject({
+      analysis_type: 'group_sequential',
+      group_sequential_max_duration_interval: '8w',
+      minimum_detectable_effect: null,
+    });
+    expect(duration).not.toHaveProperty('group_sequential_futility_type');
+    const mde = await changesFor('minimum_detectable_effect: "3"\n', 'fixed_horizon');
+    expect(mde).toMatchObject({
+      analysis_type: 'fixed_horizon',
+      minimum_detectable_effect: '3',
+    });
+  });
+});
+
 describe('clone overrides', () => {
   const clone = async (source: Record<string, unknown>, override: string) => {
     const { payload } = await buildClonePayload(

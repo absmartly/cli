@@ -145,6 +145,8 @@ describe('restart', () => {
   it('nulls stored GST fields when a restart template switches to fully_sequential', async () => {
     const { buildPayloadFromTemplate } =
       await import('../../api-client/template/build-from-template.js');
+    const { parseExperimentMarkdown } = await import('../../api-client/template/parser.js');
+    vi.mocked(parseExperimentMarkdown).mockReturnValueOnce({ analysis_type: 'fully_sequential' });
     vi.mocked(buildPayloadFromTemplate).mockResolvedValueOnce({
       payload: { analysis_type: 'fully_sequential' },
       warnings: [],
