@@ -3,6 +3,7 @@ import {
   fencedLines,
   looksLikeTimeline,
   parseTimeline,
+  sectionTitle,
   timelineEntryBetween,
   type TimelineEntry,
 } from './timeline.js';
@@ -24,21 +25,24 @@ export const KNOWN_BODY_SECTIONS = [
   'Metrics',
   'Custom Fields',
 ];
-const TIMELINE_TERMINATORS = new Set(KNOWN_BODY_SECTIONS.map((title) => `## ${title}`));
-const isKnownSection = (line: string) => TIMELINE_TERMINATORS.has(line.trim());
+const TIMELINE_TERMINATORS = new Set<string | undefined>(KNOWN_BODY_SECTIONS);
+const isKnownSection = (line: string) => TIMELINE_TERMINATORS.has(sectionTitle(line));
+const isTimelineHeading = (line: string) => sectionTitle(line) === TIMELINE_SECTION;
 // A standalone ```json opener after ## Audience belongs to that section.
 // This is stronger evidence of structure than a bare heading. In ambiguous
 // input prefer the Audience block; use an outer tilde fence to quote it.
 const isAudienceFence = (line: string, previousNonblank: string) =>
-  previousNonblank === '## Audience' && /^ {0,3}```json$/.test(line);
+  sectionTitle(previousNonblank) === 'Audience' && /^ {0,3}```json$/.test(line);
 
-// `fenced` (from fencedLines) marks lines in fenced code, whose headings are
-// note or section text rather than structure.
+// Headings on lines marked in `fenced` (see fencedLines) are text, not structure.
 const isTerminator = (lines: string[], fenced: boolean[], i: number) =>
   !fenced[i] && isKnownSection(lines[i]!);
 
+// Titles this parser knows may be indented, as in Markdown; a custom title must
+// start the line, so indented `## ` text in a field value stays there.
 const isHeading = (lines: string[], fenced: boolean[], i: number) =>
-  !fenced[i] && lines[i]!.startsWith('## ');
+  !fenced[i] &&
+  (lines[i]!.startsWith('## ') || isKnownSection(lines[i]!) || isTimelineHeading(lines[i]!));
 
 /** Index of the next known section heading at or after `from` (or lines.length). */
 function nextTerminator(lines: string[], fenced: boolean[], from: number): number {
@@ -150,7 +154,15 @@ export interface ExperimentTemplate {
 export const MAX_TEMPLATE_LENGTH = 10 * 1024 * 1024;
 
 export interface ParseTemplateOptions {
+  /**
+   * Parsing for experiments import: a malformed `## Timeline` is an error.
+   * Otherwise a Timeline section whose first entry has no `time:` line is read
+   * as a custom section.
+   */
+  forImport?: boolean;
   ignoreTimeline?: boolean;
+  /** Leave out the default percentages, e.g. for a file of overrides. */
+  omitDefaults?: boolean;
   /** An explicit type (e.g. --type); it wins over the file's own type. */
   type?: string | undefined;
   /** Type used when neither `type` nor the file sets one (default test). */
@@ -182,27 +194,24 @@ export function parseExperimentMarkdown(
   }
 
   const template: ExperimentTemplate = {
-    percentages: '50/50',
+    ...(!options.omitDefaults && { percentages: '50/50' }),
     variants: [],
     custom_fields: {},
   };
 
-  const sections: Record<string, string> = {};
-  let currentSection = '';
+  const sections = new Map<string, { from: number; to: number }>();
   const lines = markdownContent.split('\n');
   const fenced = fencedLines(lines, isAudienceFence);
   let timelineRange: { from: number; to: number } | undefined;
 
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!;
-    // A `## Timeline` whose body starts with an action heading is the import
-    // timeline (a custom section titled Timeline holds `### <field>` instead).
+    if (!isHeading(lines, fenced, index)) continue;
+    const end = nextHeading(lines, fenced, index + 1);
     // Comment notes may hold their own `##` headings, so it runs until a
     // known section (KNOWN_BODY_SECTIONS) with no timeline entry after it.
     if (
-      !fenced[index] &&
-      line.trim() === `## ${TIMELINE_SECTION}` &&
-      looksLikeTimeline(lines.slice(index + 1))
+      isTimelineHeading(lines[index]!) &&
+      looksLikeTimeline(lines, index + 1, end, fenced, options.forImport ?? false)
     ) {
       let stop = timelineEnd(lines, fenced, index + 1);
       // A known heading that would leave the last comment empty (its text then
@@ -217,22 +226,15 @@ export function parseExperimentMarkdown(
         stop = nextHeading(lines, fenced, stop + 1);
       }
       if (stop < lines.length && !sectionIsUsed(lines, fenced, stop)) {
-        template.timeline_end_section = lines[stop]!.trim().slice(3);
+        template.timeline_end_section = sectionTitle(lines[stop]!)!;
       }
       timelineRange = { from: index + 1, to: stop };
-      currentSection = '';
       index = stop - 1;
       continue;
     }
-    if (isHeading(lines, fenced, index)) {
-      currentSection = line.replace('## ', '').trim();
-      sections[currentSection] = '';
-      continue;
-    }
-
-    if (currentSection) {
-      sections[currentSection] += line + '\n';
-    }
+    const title = lines[index]!.replace('## ', '').trim();
+    if (title) sections.set(title, { from: index + 1, to: end });
+    index = end - 1;
   }
 
   for (const [key, value] of Object.entries(data)) {
@@ -242,8 +244,8 @@ export function parseExperimentMarkdown(
 
   template.custom_fields = { ...template.custom_fields };
 
-  for (const [sectionName, sectionContent] of Object.entries(sections)) {
-    applySection(template, sectionName, sectionContent);
+  for (const [sectionName, { from, to }] of sections) {
+    applySection(template, sectionName, sectionText(lines, fenced, from, to));
   }
 
   const fileType = template.type;
@@ -268,6 +270,24 @@ export function parseExperimentMarkdown(
 
 const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
 
+// Within one section or variant, such a line can only be fenced or indented text.
+const QUOTED_HEADING = /^ {0,3}##/m;
+
+interface SectionText {
+  content: string;
+  /** `content` with fenced code blanked out; offsets are the same in both. */
+  unfenced: string;
+}
+
+function sectionText(lines: string[], fenced: boolean[], from: number, to: number): SectionText {
+  const body = lines.slice(from, to);
+  return {
+    content: body.join('\n') + '\n',
+    unfenced:
+      body.map((line, i) => (fenced[from + i] ? ' '.repeat(line.length) : line)).join('\n') + '\n',
+  };
+}
+
 /**
  * Applies one `## ` body section to the template. Returns whether it set
  * anything; a section that sets nothing has its text ignored.
@@ -275,29 +295,38 @@ const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
 function applySection(
   template: ExperimentTemplate,
   sectionName: string,
-  sectionContent: string
+  section: SectionText
 ): boolean {
-  if (sectionName === 'Variants' && sectionContent.includes('###')) {
-    template.variants = parseVariants(sectionContent);
+  if (sectionName === 'Variants' && section.unfenced.includes('###')) {
+    template.variants = parseVariants(section);
     return template.variants.length > 0;
   }
 
   if (sectionName === 'Audience') {
-    const audience = findJsonFenceBody(sectionContent);
+    const audience = findJsonFenceBody(section.content);
     if (audience) template.audience = audience.trim();
     return Boolean(audience);
   }
 
   if (KNOWN_BODY_SECTION_NAMES.has(sectionName)) return false;
 
-  if (sectionContent.includes('###')) {
+  if (section.unfenced.includes('###')) {
     // Merge in place: spreading into a new object per section is quadratic
     // in the number of sections.
-    const fields = parseCustomFields(sectionContent);
+    const fields = parseCustomFields(section);
     Object.assign(template.custom_fields!, fields);
     return Object.keys(fields).length > 0;
   }
 
+  // Fenced text with its own headings is a quoted example, so its keys are not
+  // read. Other fenced keys count, but the ones outside the fence win.
+  const fencedApplied =
+    !QUOTED_HEADING.test(section.content) && applyKeyValues(template, section.content);
+  return applyKeyValues(template, section.unfenced) || fencedApplied;
+}
+
+/** Sets a template field from each `key: value` line. Returns whether it set anything. */
+function applyKeyValues(template: ExperimentTemplate, sectionContent: string): boolean {
   let applied = false;
   // `\w` already includes `_`; the old `(\w+(?:_\w+)*)` matched the same
   // keys but backtracked exponentially on `a_a_a_..._a` lines with no colon.
@@ -329,8 +358,11 @@ function applySection(
 function sectionIsUsed(lines: string[], fenced: boolean[], start: number): boolean {
   const end = nextHeading(lines, fenced, start + 1);
   const scratch: ExperimentTemplate = { custom_fields: {} };
-  const content = lines.slice(start + 1, end).join('\n') + '\n';
-  return applySection(scratch, lines[start]!.replace('## ', '').trim(), content);
+  return applySection(
+    scratch,
+    lines[start]!.replace('## ', '').trim(),
+    sectionText(lines, fenced, start + 1, end)
+  );
 }
 
 /** True when the last entry of the timeline in `lines[from, to)` is a comment with no text. */
@@ -374,15 +406,17 @@ function parseInlineList(content: string, startOffset: number): string[] {
   return items;
 }
 
-function parseVariants(content: string): VariantTemplate[] {
+function parseVariants({ content, unfenced }: SectionText): VariantTemplate[] {
   const variants: VariantTemplate[] = [];
   const variantPattern = /### variant_(\d+)\s*\n([\s\S]*?)(?=###|$)/g;
   let match;
 
-  while ((match = variantPattern.exec(content)) !== null) {
+  while ((match = variantPattern.exec(unfenced)) !== null) {
     const variantNumStr = match[1];
-    const variantContent = match[2];
-    if (!variantNumStr || !variantContent) {
+    const variantContent = match[2] ?? '';
+    const bodyStart = content.indexOf('\n', match.index) + 1;
+    const rawContent = content.slice(bodyStart, match.index + match[0].length);
+    if (!variantNumStr || (!variantContent && !rawContent.trim())) {
       continue;
     }
 
@@ -392,35 +426,9 @@ function parseVariants(content: string): VariantTemplate[] {
       name: `variant_${variantNum}`,
     };
 
-    const lines = variantContent.split('\n');
-    for (const line of lines) {
-      const imageMatch = /^!\[([^\]]*)\]\((.+)\)$/.exec(line.trim());
-      if (imageMatch) {
-        const alt = imageMatch[1] ?? '';
-        const path = imageMatch[2] ?? '';
-        if (path) {
-          variant.screenshot = path;
-          if (alt) variant.screenshot_label = alt;
-        }
-        continue;
-      }
-
-      const keyValueMatch = matchVariantKeyValue(line);
-      if (keyValueMatch) {
-        const [matchedKey, matchedValue] = keyValueMatch;
-        if (matchedValue) {
-          const key = matchedKey.toLowerCase();
-          const value = matchedValue.trim();
-          if (key === 'name') variant.name = value;
-          else if (key === 'config') variant.config = value;
-          else if (key === 'screenshot') variant.screenshot = value;
-          else if (key === 'screenshot_id') {
-            const parsed = parseInt(value, 10);
-            if (!isNaN(parsed)) variant.screenshot_id = parsed;
-          }
-        }
-      }
-    }
+    // Fenced lines are read as in applySection.
+    if (!QUOTED_HEADING.test(rawContent)) applyVariantLines(variant, rawContent);
+    applyVariantLines(variant, variantContent);
 
     variants.push(variant);
   }
@@ -428,9 +436,41 @@ function parseVariants(content: string): VariantTemplate[] {
   return variants;
 }
 
-function parseCustomFields(content: string): Record<string, string> {
+/** Reads a variant's fields from its body. */
+function applyVariantLines(variant: VariantTemplate, body: string): void {
+  for (const line of body.split('\n')) {
+    const imageMatch = /^!\[([^\]]*)\]\((.+)\)$/.exec(line.trim());
+    if (imageMatch) {
+      const alt = imageMatch[1] ?? '';
+      const path = imageMatch[2] ?? '';
+      if (path) {
+        variant.screenshot = path;
+        if (alt) variant.screenshot_label = alt;
+      }
+      continue;
+    }
+
+    const keyValueMatch = matchVariantKeyValue(line);
+    if (keyValueMatch) {
+      const [matchedKey, matchedValue] = keyValueMatch;
+      if (matchedValue) {
+        const key = matchedKey.toLowerCase();
+        const value = matchedValue.trim();
+        if (key === 'name') variant.name = value;
+        else if (key === 'config') variant.config = value;
+        else if (key === 'screenshot') variant.screenshot = value;
+        else if (key === 'screenshot_id') {
+          const parsed = parseInt(value, 10);
+          if (!isNaN(parsed)) variant.screenshot_id = parsed;
+        }
+      }
+    }
+  }
+}
+
+function parseCustomFields({ content, unfenced }: SectionText): Record<string, string> {
   const fields: Record<string, string> = {};
-  for (const [matchedName, matchedValue] of matchCustomFields(content)) {
+  for (const [matchedName, matchedValue] of matchCustomFields(content, unfenced)) {
     if (matchedName && matchedValue) {
       const fieldName = matchedName.trim();
       const fieldValue = matchedValue.trim();

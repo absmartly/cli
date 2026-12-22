@@ -63,13 +63,20 @@ export function matchVariantKeyValue(line: string): [string, string] | undefined
   return [keyMatch[0].slice(0, -1), rest.slice(valueStart)];
 }
 
-/** Groups of every `/### (.+?)\s*\n([\s\S]*?)(?=###|$)/g` match */
-export function matchCustomFields(content: string): Array<[string, string]> {
+/**
+ * Groups of every `/### (.+?)\s*\n([\s\S]*?)(?=###|$)/g` match. `###` is looked
+ * for in `headings`, a same-length copy of `content` that may blank out text
+ * whose `###` is not a heading.
+ */
+export function matchCustomFields(
+  content: string,
+  headings: string = content
+): Array<[string, string]> {
   const HEADING = '### ';
   const matches: Array<[string, string]> = [];
   let from = 0;
   while (from < content.length) {
-    const heading = content.indexOf(HEADING, from);
+    const heading = headings.indexOf(HEADING, from);
     if (heading === -1) break;
     const nameStart = heading + HEADING.length;
     const name = scanHeadingName(content, nameStart);
@@ -79,7 +86,7 @@ export function matchCustomFields(content: string): Array<[string, string]> {
       continue;
     }
     const bodyStart = content.lastIndexOf('\n', skipWhitespace(content, name.end) - 1) + 1;
-    const nextHeading = content.indexOf('###', bodyStart);
+    const nextHeading = headings.indexOf('###', bodyStart);
     const bodyEnd = nextHeading === -1 ? content.length : nextHeading;
     matches.push([content.slice(nameStart, name.end), content.slice(bodyStart, bodyEnd)]);
     from = bodyEnd;

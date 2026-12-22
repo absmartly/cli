@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   fencedLines,
   parseTimeline,
@@ -6,6 +6,8 @@ import {
   timelineSectionWarnings,
 } from './timeline.js';
 import { parseExperimentMarkdown } from './parser.js';
+import { experimentToMarkdown } from './serializer.js';
+import type { Experiment } from '../types.js';
 
 const README_EXAMPLE = `
 ### create
@@ -604,5 +606,126 @@ time: 2024-03-03T09:00:00Z
       false,
       false,
     ]);
+  });
+});
+
+describe('timeline entries with metadata but no time', () => {
+  it.each(['reason: operational_decision', 'user: 7', '\nnote: Stopped'])(
+    'rejects a stop with only "%s" instead of adding it to the previous note',
+    (metadata) => {
+      expect(() =>
+        parseTimeline(`### start\ntime: 2020-01-02T09:00:00Z\n\n### stop\n${metadata}\n`)
+      ).toThrow(/timeline entry 2 \(stop\): time is required/);
+    }
+  );
+
+  it('rejects it after a known section heading too', () => {
+    expect(() =>
+      parseExperimentMarkdown(
+        '## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\nNotes\n## Metrics\nflat\n### stop\nreason: testing\n',
+        { forImport: true }
+      )
+    ).toThrow(/\(stop\): time is required/);
+  });
+
+  it('keeps such a heading in a code block as note text', () => {
+    const [entry, ...rest] = parseTimeline(
+      '### comment\ntime: 2020-01-02T09:00:00Z\n```\n### stop\nreason: testing\n```\n'
+    );
+    expect(rest).toEqual([]);
+    expect(entry!.note).toBe('```\n### stop\nreason: testing\n```');
+  });
+});
+
+describe('indented code inside timeline notes', () => {
+  it.each([
+    ['four spaces', '    '],
+    ['a tab', '\t'],
+    ['a space and a tab', ' \t'],
+  ])('keeps an action example indented by %s in the note', (_, indent) => {
+    const example = `${indent}### stop\n${indent}time: 2020-01-03T09:00:00Z`;
+    expect(
+      parseTimeline(
+        `### comment\ntime: 2020-01-02T09:00:00Z\n\n${example}\n\n### start\ntime: 2020-01-04T09:00:00Z\n`
+      )
+    ).toEqual([
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: example },
+      { action: 'start', time: '2020-01-04T09:00:00Z' },
+    ]);
+  });
+
+  it('does not end the timeline at an indented section heading', () => {
+    const template = parseExperimentMarkdown(
+      '## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\nExample:\n\n    ## Variants\n\nDone.\n'
+    );
+    expect(template.timeline![0]!.note).toBe('Example:\n\n    ## Variants\n\nDone.');
+    expect(template.timeline_end_section).toBeUndefined();
+  });
+
+  it('still reads headings indented by up to three spaces', () => {
+    const template = parseExperimentMarkdown(
+      '   ## Timeline\n   ### create\ntime: 2020-01-01T09:00:00Z\n   ## Description\n### Hypothesis\nIt helps.\n'
+    );
+    expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
+    expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
+  });
+});
+
+describe('a custom section named Timeline', () => {
+  const custom = '## Timeline\n\n### Start\n\nNext quarter\n';
+
+  it.each([{}, { forImport: true }])('is read as custom fields with %j', (options) => {
+    const template = parseExperimentMarkdown(custom, options);
+    expect(template.custom_fields).toEqual({ Start: 'Next quarter' });
+    expect(template.timeline).toBeUndefined();
+  });
+
+  it('can precede the real timeline in an import file', () => {
+    const template = parseExperimentMarkdown(
+      `${custom}\n## Timeline\n### create\ntime: 2020-01-01T09:00:00Z\n`,
+      { forImport: true }
+    );
+    expect(template.custom_fields).toEqual({ Start: 'Next quarter' });
+    expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
+  });
+
+  it('survives an export and parse', async () => {
+    const markdown = await experimentToMarkdown({
+      id: 1,
+      name: 'exp',
+      custom_section_field_values: [
+        {
+          value: 'Next quarter',
+          custom_section_field: { title: 'Start', custom_section: { title: 'Timeline' } },
+        },
+      ],
+    } as unknown as Experiment);
+    expect(parseExperimentMarkdown(markdown).custom_fields).toEqual({ Start: 'Next quarter' });
+  });
+
+  it('is a timeline for an import once any entry has metadata', () => {
+    for (const body of [
+      '### start\nuser: 7\n',
+      '### create\n\n### start\ntime: 2020-01-01T09:00:00Z\n',
+    ]) {
+      expect(() => parseExperimentMarkdown(`## Timeline\n${body}`, { forImport: true })).toThrow(
+        /timeline entry 1 .*time is required/
+      );
+    }
+  });
+
+  it('scans many such sections without copying the rest of the document', () => {
+    const slice = vi.spyOn(Array.prototype, 'slice');
+    let copied = 0;
+    try {
+      parseExperimentMarkdown('## Timeline\n### Launch window\nQ3\n'.repeat(500));
+      copied = slice.mock.results.reduce(
+        (sum, { value }) => sum + (Array.isArray(value) ? value.length : 0),
+        0
+      );
+    } finally {
+      slice.mockRestore();
+    }
+    expect(copied).toBeLessThan(10_000);
   });
 });

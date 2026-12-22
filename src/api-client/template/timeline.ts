@@ -36,8 +36,17 @@ const METADATA_KEYS = new Set([
 // optional seconds and fraction, and a mandatory Z or offset.
 const FULL_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
-const ACTION_HEADING = /^###[^\S\n]+(\w+)[^\S\n]*$/;
+const ACTION_HEADING = /^ {0,3}###[^\S\n]+(\w+)[^\S\n]*$/;
 const METADATA_LINE = /^(\w+):[^\S\n]*(.*)$/;
+
+// Four columns of indentation make a line Markdown code, never a heading.
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
+
+/** Title of a `## ` heading, or undefined for any other line (indented code included). */
+export function sectionTitle(line: string): string | undefined {
+  const text = line.trim();
+  return text.startsWith('## ') && !INDENTED_CODE.test(line) ? text.slice(3) : undefined;
+}
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
@@ -115,7 +124,7 @@ export function isFullTimestamp(value: string): boolean {
 }
 
 function actionOf(line: string): TimelineAction | undefined {
-  const match = ACTION_HEADING.exec(line.trim());
+  const match = ACTION_HEADING.exec(line);
   const name = match?.[1]?.toLowerCase();
   return (TIMELINE_ACTIONS as readonly string[]).includes(name ?? '')
     ? (name as TimelineAction)
@@ -139,10 +148,17 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
     if (!match || !key || !METADATA_KEYS.has(key)) break;
     meta[key] = match[2]!.trim();
   }
-  const body = lines.slice(index).join('\n').trim();
+  while (index < lines.length && lines[index]!.trim() === '') index++;
+  const text = lines.slice(index).join('\n');
+  // Leading indentation is part of an indented code block.
+  const body = INDENTED_CODE.test(text) ? text.trimEnd() : text.trim();
 
   const time = meta.time;
-  if (!time) throw new Error(`${label}: time is required`);
+  if (!time) {
+    throw new Error(
+      `${label}: time is required (to quote the heading in a note, put it in a fenced code block)`
+    );
+  }
   if (!isFullTimestamp(time)) {
     throw new Error(
       `${label}: time "${time}" must be an ISO 8601 date-time with Z or an explicit offset ` +
@@ -184,9 +200,10 @@ export function parseTimeline(content: string, fenced?: boolean[]): TimelineEntr
   fenced ??= fencedLines(lines);
   for (const [index, line] of lines.entries()) {
     const action = fenced[index] ? undefined : actionOf(line);
-    // Inside an entry, an action-named heading only starts a new entry when
-    // its metadata has a time; otherwise it is a heading in the note text.
-    if (action && (!current || startsWithTime(lines, index + 1))) {
+    // Inside an entry, an action-named heading with no metadata is a heading
+    // in the note text. With metadata it is an entry, so that a forgotten time
+    // is an error rather than a lifecycle action lost in the previous note.
+    if (action && (!current || metadataKeysAt(lines, index + 1).size > 0)) {
       flush();
       current = { action, lines: [] };
     } else if (current) {
@@ -201,22 +218,22 @@ export function parseTimeline(content: string, fenced?: boolean[]): TimelineEntr
   return entries;
 }
 
-/** True when the metadata block starting at `from` contains a `time:` line. */
-function startsWithTime(lines: string[], from: number): boolean {
+/** Keys of the metadata block that starts at `from`, after any blank lines. */
+function metadataKeysAt(lines: string[], from: number): Set<string> {
+  const keys = new Set<string>();
   let index = from;
   while (index < lines.length && lines[index]!.trim() === '') index++;
   for (; index < lines.length; index++) {
-    const match = METADATA_LINE.exec(lines[index]!.trim());
-    const key = match?.[1]?.toLowerCase();
-    if (!key || !METADATA_KEYS.has(key)) return false;
-    if (key === 'time') return true;
+    const key = METADATA_LINE.exec(lines[index]!.trim())?.[1]?.toLowerCase();
+    if (!key || !METADATA_KEYS.has(key)) break;
+    keys.add(key);
   }
-  return false;
+  return keys;
 }
 
 /**
- * True when a timeline entry (an action heading with a `time:` line) starts
- * in `lines[from, to)`.
+ * True when a timeline entry (an action heading with metadata, even if its
+ * `time:` is missing) starts in `lines[from, to)`.
  */
 export function timelineEntryBetween(
   lines: string[],
@@ -225,15 +242,32 @@ export function timelineEntryBetween(
   fenced: boolean[] = fencedLines(lines)
 ): boolean {
   for (let index = from; index < to; index++) {
-    if (!fenced[index] && actionOf(lines[index]!) && startsWithTime(lines, index + 1)) return true;
+    if (!fenced[index] && actionOf(lines[index]!) && metadataKeysAt(lines, index + 1).size > 0)
+      return true;
   }
   return false;
 }
 
-/** True when a `## Timeline` section body is a timeline (starts with an action heading). */
-export function looksLikeTimeline(lines: string[]): boolean {
-  const first = lines.find((line) => line.trim() !== '');
-  return first !== undefined && actionOf(first) !== undefined;
+/**
+ * True when the `## Timeline` body in `lines[from, to)` is a timeline rather
+ * than a custom section of that name with a field called e.g. Start. Both
+ * start with an action heading. Normally that entry must have a `time:` line;
+ * for an import any entry with metadata is enough, so that a malformed
+ * timeline is reported instead of read as custom fields.
+ */
+export function looksLikeTimeline(
+  lines: string[],
+  from: number,
+  to: number,
+  fenced: boolean[],
+  forImport: boolean
+): boolean {
+  let first = from;
+  while (first < to && lines[first]!.trim() === '') first++;
+  if (first === to || fenced[first] || !actionOf(lines[first]!)) return false;
+  return forImport
+    ? timelineEntryBetween(lines, first, to, fenced)
+    : metadataKeysAt(lines, first + 1).has('time');
 }
 
 /**
@@ -253,7 +287,7 @@ export function timelineSectionWarnings(
     const fenced = fencedLines(lines);
     for (const [index, line] of lines.entries()) {
       if (fenced[index]) continue;
-      const match = /^##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
+      const match = /^ {0,3}##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
       if (match && titles.has(match[1]!.toLowerCase())) {
         warnings.push(
           `"## ${match[1]}" inside the timeline ${entry.action} at ${entry.time} is kept as comment text; ` +

@@ -423,3 +423,34 @@ dash-key: e
     });
   });
 });
+
+describe('fenced examples in sections', () => {
+  const example = '```markdown\n## Description\n### Hypothesis\nname: example\n```\n';
+
+  it('keeps the fields of a Basic Info section', () => {
+    const result = parseExperimentMarkdown(`## Basic Info\nname: exp\n\n${example}`);
+    expect(result.name).toBe('exp');
+    expect(result.custom_fields).toEqual({});
+  });
+
+  it('keeps the example in a custom field value', () => {
+    const result = parseExperimentMarkdown(`## Description\n### Notes\nSee:\n${example}`);
+    expect(result.custom_fields).toEqual({ Notes: `See:\n${example}`.trim() });
+  });
+
+  it('does not read a fenced variant as a real one', () => {
+    const result = parseExperimentMarkdown(
+      '## Variants\n### variant_0\nname: a\n### variant_1\nname: b\n' +
+        '```markdown\n## Example\n### variant_2\nname: example\n```\n'
+    );
+    expect(result.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  });
+
+  it('still reads fields written inside a fence without headings', () => {
+    const result = parseExperimentMarkdown(
+      '## Basic Info\n```yaml\nname: exp\n```\n## Variants\n### variant_0\n```\nname: a\n```\n'
+    );
+    expect(result.name).toBe('exp');
+    expect(result.variants!.map((v) => v.name)).toEqual(['a']);
+  });
+});
