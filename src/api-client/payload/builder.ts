@@ -5,7 +5,7 @@ import {
 } from '../template/parser.js';
 import { timelineSectionWarnings } from '../template/timeline.js';
 import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
-import { createNameResolver, resolveByName, type ResolverContext } from './resolver.js';
+import { createNameResolver, numericRef, resolveByName, type ResolverContext } from './resolver.js';
 import { buildSecondaryMetrics } from './metrics-builder.js';
 import { resolveScreenshot } from '../template/screenshot.js';
 import {
@@ -572,9 +572,13 @@ export async function buildExperimentPayload(
       const key = team.name.toLowerCase();
       if (!teamByName.has(key)) teamByName.set(key, team);
     }
+    const teamById = new Map(context.teams.map((team) => [team.id, team]));
     const resolvedTeams: Array<{ team_id: number }> = [];
-    for (const teamName of template.teams) {
-      const team = teamByName.get(teamName.toLowerCase());
+    for (const teamRef of template.teams) {
+      // YAML reads an unquoted ID as a number.
+      const teamName = String(teamRef);
+      const team =
+        teamByName.get(teamName.toLowerCase()) ?? teamById.get(numericRef(teamName) ?? NaN);
       if (team) {
         resolvedTeams.push({ team_id: team.id });
       } else {

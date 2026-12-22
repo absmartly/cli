@@ -207,6 +207,22 @@ describe('archived records in an import', () => {
     expect(warnings).toEqual([]);
   });
 
+  it.each(['7', '"7"'])('selects an archived team by ID given as %s', async (ref) => {
+    const { client, mock } = stub();
+    const listTeams = vi.fn(
+      catalogue([
+        { id: 7, name: 'Growth', archived: true },
+        { id: 8, name: 'Growth' },
+      ])
+    );
+    Object.assign(mock, { listTeams });
+    const { body, warnings } = await buildImportRequest(client, {
+      template: history(`teams: [${ref}]\n`),
+    });
+    expect(body.teams).toEqual([{ team_id: 7 }]);
+    expect(warnings).toEqual([]);
+  });
+
   it('prefers an active timeline user over a deactivated one with the same name', async () => {
     const { client, mock } = stub();
     mock.listUsers.mockResolvedValue([
