@@ -1586,7 +1586,7 @@ Import records historical lifecycle actions and comments without replaying them.
 
 `## Timeline` must be the last section of the template: it runs to the end of the file, so notes can hold their own `## ` headings. A `## Variants` or `## Audience` after it is an error, and nothing is sent; move it above the timeline, or put it in a code block if it is part of a note. Other known or custom section headings stay in the note, with a warning. To quote text that itself contains a code fence, use a longer fence or `~~~`.
 
-Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. An action heading with no metadata after it is comment text, as is anything in a fenced code block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections; `create`, `update`, `clone` and `restart` do so whenever its first entry has no `time:`. Use full ISO 8601 date-times with `Z` or an explicit offset:
+Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is anything in a fenced code block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections; `create`, `update`, `clone` and `restart` do so whenever its first entry has no `time:`. Use full ISO 8601 date-times with `Z` or an explicit offset:
 
 ```markdown
 ---
@@ -1714,7 +1714,7 @@ https://jira.example.com/IT-1234
 Template features:
 - **Metrics**: resolved by name, including archived metrics
 - **Owners**: `Name <email>`, email, or user ID
-- **Teams/tags**: resolved by name
+- **Teams/tags**: resolved by name; teams also by ID
 - **Audience**: JSON code block, parsed and compacted for the API
 - **Custom fields**: grouped by section name (matches UI sections)
 - **User-type fields**: exported as email, converted back to `{"selected":[{"userId":N}]}`
