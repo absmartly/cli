@@ -98,6 +98,48 @@ describe('update with --analysis-type and a file', () => {
     expect(changes.minimum_detectable_effect).toBeNull();
     expect(changes.group_sequential_max_duration_interval).toBeNull();
   });
+
+  it('keeps stored planning settings when the file sets none', async () => {
+    const changes = await update('group_sequential', 'display_name: New\n');
+    expect(changes).toMatchObject({ analysis_type: 'group_sequential', display_name: 'New' });
+    for (const field of [
+      'minimum_detectable_effect',
+      'group_sequential_max_duration_interval',
+      'group_sequential_futility_type',
+    ])
+      expect(changes).not.toHaveProperty(field);
+  });
+
+  it('applies a planning setting the file does set', async () => {
+    const mde = await update('group_sequential', 'minimum_detectable_effect: "3"\n');
+    expect(mde.minimum_detectable_effect).toBe('3');
+    expect(mde.group_sequential_max_duration_interval).toBeNull();
+    const duration = await update(
+      'group_sequential',
+      'group_sequential_max_duration_interval: 8w\n'
+    );
+    expect(duration.group_sequential_max_duration_interval).toBe('8w');
+    expect(duration.minimum_detectable_effect).toBeNull();
+  });
+
+  it('fills group_sequential defaults only when switching to it', async () => {
+    const switching = {
+      ...client,
+      getExperiment: async () => ({ id: 1, analysis_type: 'fixed_horizon' }),
+    };
+    const { changes } = await buildUpdateChanges(switching as never, {
+      experimentId: 1 as ExperimentId,
+      defaultType: 'test',
+      analysisType: 'group_sequential',
+      templateContent: '---\nname: exp\ngroup_sequential_futility_type: non_binding\n---\n',
+    });
+    expect(changes).toMatchObject({
+      group_sequential_futility_type: 'non_binding',
+      group_sequential_min_analysis_interval: '1d',
+      group_sequential_max_duration_interval: '6w',
+      minimum_detectable_effect: null,
+    });
+  });
 });
 
 describe('clone overrides', () => {

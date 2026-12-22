@@ -9,6 +9,7 @@ import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
 import {
+  GROUP_SEQUENTIAL_FIELDS,
   analysisTypeResetFields,
   groupSequentialDefaultsFor,
   withAnalysisReset,
@@ -52,7 +53,8 @@ export async function buildUpdateChanges(
   const changes: Partial<ExperimentInput> & Record<string, unknown> = {};
   const warnings: string[] = [];
 
-  let filePayload: Record<string, unknown> | undefined;
+  let filePayload: Record<string, unknown> = {};
+  let fileSetsAnalysisType = false;
   if (params.templateContent) {
     const template = parseExperimentMarkdown(params.templateContent, {
       defaultType: params.defaultType,
@@ -66,6 +68,15 @@ export async function buildUpdateChanges(
     );
     warnings.push(...resolved.warnings);
     filePayload = resolved.payload;
+    fileSetsAnalysisType =
+      Boolean(template.analysis_type) && filePayload.analysis_type !== undefined;
+    if (params.analysisType && !fileSetsAnalysisType) {
+      // The builder fills in defaults for a new experiment; the ones for this
+      // update depend on what is stored and are worked out below.
+      for (const field of GROUP_SEQUENTIAL_FIELDS) {
+        if (!template[field]) delete filePayload[field];
+      }
+    }
   }
 
   if (params.name !== undefined) changes.name = params.name;
@@ -79,13 +90,16 @@ export async function buildUpdateChanges(
       .map((p: string) => parseInt(p.trim(), 10))
       .join('/');
   // Resets belong to the type that is sent, so skip them when the file sets it.
-  if (params.analysisType && filePayload?.analysis_type === undefined) {
+  if (params.analysisType && !fileSetsAnalysisType) {
     Object.assign(changes, analysisTypeResetFields(params.analysisType));
     changes.analysis_type = params.analysisType;
     if (params.analysisType === 'group_sequential') {
       const stored = await client.getExperiment(params.experimentId);
       if (stored.analysis_type !== 'group_sequential') {
-        const defaults = groupSequentialDefaultsFor(stored as Record<string, unknown>, changes);
+        const defaults = groupSequentialDefaultsFor(stored as Record<string, unknown>, {
+          ...changes,
+          ...filePayload,
+        });
         Object.assign(changes, defaults);
         // The backend rejects an MDE together with a max duration, so a
         // default max duration clears any MDE set since the read (as the
@@ -184,7 +198,7 @@ export async function buildUpdateChanges(
     }
   }
 
-  if (filePayload) Object.assign(changes, withAnalysisReset(filePayload));
+  Object.assign(changes, withAnalysisReset(filePayload));
 
   return { changes, warnings };
 }
