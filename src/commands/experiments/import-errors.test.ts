@@ -160,7 +160,10 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
 
   it('warns about a section lost with a timeline replaced by --timestamps', async () => {
     respondToImport(422, { ok: false, errors: ['x'] });
-    writeFileSync(tmpFile, `${TEMPLATE}\n## Description\n### Hypothesis\nIt helps.\n`);
+    writeFileSync(
+      tmpFile,
+      `${TEMPLATE}\n## Description\n### Hypothesis\nIt helps.\n## JIRA\n### URL\nx\n`
+    );
     await expect(
       importCommand.parseAsync([
         'node',
@@ -171,8 +174,8 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
         '{"create":{"user_id":3,"at":"2020-01-01T09:00:00Z"}}',
       ])
     ).rejects.toThrow('process.exit: 1');
-    expect(consoleErrorSpy.mock.calls.flat().join('\n')).toContain(
-      '"## Description" after ## Timeline is ignored'
-    );
+    const output = consoleErrorSpy.mock.calls.flat().join('\n');
+    for (const title of ['Description', 'JIRA'])
+      expect(output).toContain(`"## ${title}" after ## Timeline is ignored`);
   });
 });

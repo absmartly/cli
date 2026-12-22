@@ -417,10 +417,17 @@ time: 2024-03-03T09:00:00Z
     expect(entries.map((e) => e.action)).toEqual(['comment', 'stop']);
   });
 
-  it('numbers only closed fences', () => {
-    expect(fencedLines(['a', '```js', '### stop', '```', '~~~', '~~~', 'b', '~~~'])).toEqual([
-      0, 1, 1, 1, 2, 2, 0, 0,
-    ]);
+  it('numbers closed fences, and doubts those before a stray one', () => {
+    const block = ['```js', 'x', '```'];
+    expect(fencedLines(['a', ...block, '~~~', '~~~', 'b'])).toEqual({
+      clear: [0, 1, 1, 1, 2, 2, 0],
+      unclear: Array(7).fill(false),
+    });
+    for (const later of [['```'], ['```', '```js', '```']]) {
+      const { clear, unclear } = fencedLines([...block, ...later]);
+      expect(clear.every((n) => n === 0)).toBe(true);
+      expect(unclear.slice(0, 3)).toEqual([true, true, true]);
+    }
   });
 });
 

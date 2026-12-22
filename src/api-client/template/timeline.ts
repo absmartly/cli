@@ -50,67 +50,66 @@ export function sectionTitle(line: string): string | undefined {
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
+export interface Fences {
+  /** Per line, the number (from 1) of the code block it is in; 0 outside one. */
+  clear: number[];
+  /**
+   * Lines of blocks that may start at a stray fence, so what they hold may be
+   * real. They are 0 in `clear`.
+   */
+  unclear: boolean[];
+}
+
 /**
- * Numbers closed fenced code blocks from 1, delimiters included; other lines
- * are 0. An explicit section opener owns its closing fence: an earlier opener
- * no longer than it is a stray one and cannot look past it; a longer opener
- * can. Bare headings alone do not break a code block.
+ * Finds closed fenced code blocks, delimiters included. A stray fence pairs
+ * with the next block's opener or closer and so shifts every pair after it,
+ * until a block holds another opener, closes with a longer fence, or is never
+ * closed. Any of these puts all blocks before it in doubt.
  */
-export function fencedLines(
-  lines: string[],
-  isSectionFence?: (line: string, previousNonblank: string) => boolean
-): number[] {
-  const fenced = new Array<number>(lines.length).fill(0);
-  let previousNonblank = '';
+export function fencedLines(lines: string[]): Fences {
   const delimiters = lines.map((line) => {
-    const text = line.trimEnd();
-    if (!text) return undefined;
-    const previous = previousNonblank;
-    previousNonblank = text;
-    const match = FENCE_OPEN.exec(text);
+    const match = FENCE_OPEN.exec(line.trimEnd());
     if (!match) return undefined;
     const fence = match[1]!;
     const info = match[2]!;
     if (fence[0] === '`' && info.includes('`')) return undefined;
-    return {
-      char: fence[0] as '`' | '~',
-      length: fence.length,
-      closes: info === '',
-      startsSection: info !== '' && isSectionFence?.(text, previous),
-    };
+    return { char: fence[0] as '`' | '~', length: fence.length, closes: info === '' };
   });
 
-  // closable[char][n]: a fence of length n opened here would find its close.
-  // Two passes avoid searching ahead per opener, and each update costs no more
-  // than the length of its line.
   const canClose = new Array<boolean>(lines.length).fill(false);
-  const closable: Record<'`' | '~', boolean[]> = { '`': [], '~': [] };
+  const longestClose = { '`': 0, '~': 0 };
   for (let i = lines.length - 1; i >= 0; i--) {
     const delimiter = delimiters[i];
     if (!delimiter) continue;
-    const { char, length, closes, startsSection } = delimiter;
-    canClose[i] = closable[char][length] ?? false;
-    if (startsSection && canClose[i]) {
-      for (let n = 0; n <= length; n++) closable[char][n] = false;
-    }
-    if (closes) {
-      for (let n = 0; n <= length; n++) closable[char][n] = true;
+    const { char, length, closes } = delimiter;
+    canClose[i] = longestClose[char] >= length;
+    if (closes) longestClose[char] = Math.max(longestClose[char], length);
+  }
+
+  const blocks: Array<{ from: number; to: number }> = [];
+  let lastDoubt = -1;
+  let open: { char: string; length: number; from: number } | undefined;
+  for (const [i, delimiter] of delimiters.entries()) {
+    if (!delimiter) continue;
+    if (!open) {
+      if (canClose[i]) open = { ...delimiter, from: i };
+      else lastDoubt = i;
+    } else if (delimiter.char === open.char && delimiter.length >= open.length) {
+      if (!delimiter.closes || delimiter.length > open.length) lastDoubt = i;
+      if (delimiter.closes) {
+        blocks.push({ from: open.from, to: i });
+        open = undefined;
+      }
     }
   }
 
-  let open: { char: string; length: number } | undefined;
-  let block = 0;
-  for (const [i, delimiter] of delimiters.entries()) {
-    if (open) {
-      fenced[i] = block;
-      if (delimiter?.closes && delimiter.char === open.char && delimiter.length >= open.length)
-        open = undefined;
-    } else if (delimiter && canClose[i]) {
-      open = delimiter;
-      fenced[i] = ++block;
-    }
+  const clear = new Array<number>(lines.length).fill(0);
+  const unclear = new Array<boolean>(lines.length).fill(false);
+  for (const [index, { from, to }] of blocks.entries()) {
+    if (from < lastDoubt) unclear.fill(true, from, to + 1);
+    else clear.fill(index + 1, from, to + 1);
   }
-  return fenced;
+  return { clear, unclear };
 }
 
 /** True for a real calendar date-time in the import endpoint's strict format. */
@@ -211,7 +210,7 @@ export function parseTimeline(content: string, fenced?: number[]): TimelineEntry
   };
 
   const lines = content.split('\n');
-  fenced ??= fencedLines(lines);
+  fenced ??= fencedLines(lines).clear;
   for (const [index, line] of lines.entries()) {
     const action = fenced[index] ? undefined : actionOf(line);
     // Inside an entry, an action-named heading with no metadata is a heading
@@ -246,20 +245,23 @@ function metadataKeysAt(lines: string[], from: number): Set<string> {
 }
 
 /**
- * True when a timeline entry (an action heading with metadata, even if its
- * `time:` is missing) starts in `lines[from, to)`.
+ * True when a timeline entry starts at `lines[index]`: an action heading with
+ * metadata, even if its `time:` is missing.
  */
-function timelineEntryBetween(
-  lines: string[],
-  from: number,
-  to: number,
-  fenced: number[]
-): boolean {
-  for (let index = from; index < to; index++) {
-    if (!fenced[index] && actionOf(lines[index]!) && metadataKeysAt(lines, index + 1).size > 0)
-      return true;
-  }
-  return false;
+export function startsEntry(lines: string[], index: number): boolean {
+  return actionOf(lines[index]!) !== undefined && metadataKeysAt(lines, index + 1).size > 0;
+}
+
+/**
+ * True when the code fence at `lines[index]` separates an entry's heading or
+ * metadata from (more) metadata, which would then be read as note text.
+ */
+export function splitsEntry(lines: string[], index: number): boolean {
+  if (!FENCE_OPEN.test(lines[index]!) || metadataKeysAt(lines, index + 1).size === 0) return false;
+  if (index > 0 && metadataOf(lines[index - 1]!)) return true;
+  let previous = index - 1;
+  while (previous >= 0 && lines[previous]!.trim() === '') previous--;
+  return previous >= 0 && actionOf(lines[previous]!) !== undefined;
 }
 
 /**
@@ -273,15 +275,18 @@ export function looksLikeTimeline(
   lines: string[],
   from: number,
   to: number,
-  fenced: number[],
   forImport: boolean
 ): boolean {
   let first = from;
   while (first < to && lines[first]!.trim() === '') first++;
-  if (first === to || fenced[first] || !actionOf(lines[first]!)) return false;
-  return forImport
-    ? timelineEntryBetween(lines, first, to, fenced)
-    : metadataKeysAt(lines, first + 1).has('time');
+  // For an import, a fence before the first entry is an error in parseTimeline.
+  const isFence = first < to && forImport && FENCE_OPEN.test(lines[first]!);
+  if (first === to || !(isFence || actionOf(lines[first]!))) return false;
+  if (!forImport) return metadataKeysAt(lines, first + 1).has('time');
+  const { clear } = fencedLines(lines.slice(first, to));
+  return clear.some(
+    (block, i) => (!block && startsEntry(lines, first + i)) || splitsEntry(lines, first + i)
+  );
 }
 
 /**
@@ -298,13 +303,13 @@ export function timelineSectionWarnings(
   const warnings: string[] = [];
   for (const entry of entries) {
     const lines = (entry.note ?? '').split('\n');
-    const fenced = fencedLines(lines);
+    const fenced = fencedLines(lines).clear;
     for (const [index, line] of lines.entries()) {
       if (fenced[index]) continue;
-      const match = /^ {0,3}##[^\S\n]+(.+?)[^\S\n]*$/.exec(line);
-      if (match && titles.has(match[1]!.toLowerCase())) {
+      const title = sectionTitle(line);
+      if (title && titles.has(title.toLowerCase())) {
         warnings.push(
-          `"## ${match[1]}" inside the timeline ${entry.action} at ${entry.time} is kept as comment text; ` +
+          `"## ${title}" inside the timeline ${entry.action} at ${entry.time} is kept as comment text; ` +
             'if it is a template section, move it above ## Timeline'
         );
       }
