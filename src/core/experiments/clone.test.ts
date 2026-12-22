@@ -61,6 +61,7 @@ describe('clone', () => {
       await buildClonePayload(mockClient as any, params);
       expect(parseExperimentMarkdown).toHaveBeenCalledWith('# Override', {
         defaultType: params.defaultType,
+        omitDefaults: true,
       });
       expect(mergeTemplateOverrides).toHaveBeenCalled();
     });

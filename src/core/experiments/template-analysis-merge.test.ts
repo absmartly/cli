@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildUpdateChanges } from './update.js';
 import { buildRestartChanges } from './restart.js';
+import { buildClonePayload } from './clone.js';
 import type { ExperimentId } from '../../lib/api/branded-types.js';
 
 // The update and restart paths merge a template payload over the stored
@@ -70,5 +71,110 @@ describe('template changes over a stored group_sequential experiment with an MDE
     const body = merged({ group_sequential_max_duration_interval: '8w', ...changes });
     expect(body.minimum_detectable_effect).toBe('3');
     expect(body.group_sequential_max_duration_interval).toBeNull();
+  });
+});
+
+describe('update with --analysis-type and a file', () => {
+  const update = async (analysisType: string, fields: string) =>
+    (
+      await buildUpdateChanges(client as never, {
+        experimentId: 1 as ExperimentId,
+        defaultType: 'test',
+        analysisType,
+        templateContent: `---\nname: exp\n${fields}---\n`,
+      })
+    ).changes;
+
+  it('resets only for the type the file selects', async () => {
+    const changes = await update('fully_sequential', 'analysis_type: fixed_horizon\n');
+    expect(changes.analysis_type).toBe('fixed_horizon');
+    expect(changes).not.toHaveProperty('minimum_detectable_effect');
+    expect(changes.fully_sequential_max_duration_interval).toBeNull();
+  });
+
+  it('uses the flag when the file sets no analysis type', async () => {
+    const changes = await update('fully_sequential', '');
+    expect(changes.analysis_type).toBe('fully_sequential');
+    expect(changes.minimum_detectable_effect).toBeNull();
+    expect(changes.group_sequential_max_duration_interval).toBeNull();
+  });
+});
+
+describe('clone overrides', () => {
+  const clone = async (source: Record<string, unknown>, override: string) => {
+    const { payload } = await buildClonePayload(
+      { ...client, getExperiment: async () => ({ id: 1, name: 'src', ...source }) } as never,
+      {
+        experimentId: 1 as ExperimentId,
+        defaultType: 'test',
+        apiEndpoint: 'https://api.example.com',
+        overrideContent: `---\n${override}\n---\n`,
+      }
+    );
+    return payload as Record<string, unknown>;
+  };
+  const holdout = { type: 'holdout', holdout_type: 'full', percentages: '5/95' };
+
+  it('keeps the source split, type, variants and custom fields the file does not set', async () => {
+    const payload = await clone(
+      {
+        ...holdout,
+        variants: [
+          { variant: 0, name: 'out', config: '{}' },
+          { variant: 1, name: 'rest', config: '{}' },
+        ],
+      },
+      'display_name: Copy'
+    );
+    expect(payload).toMatchObject({
+      type: 'holdout',
+      display_name: 'Copy',
+      percentages: '5/95',
+      variants: [{ name: 'out' }, { name: 'rest' }],
+    });
+  });
+
+  it('uses a split the file sets, even the default one', async () => {
+    expect((await clone(holdout, 'percentages: 10/90')).percentages).toBe('10/90');
+    expect((await clone({ percentages: '30/70' }, 'percentages: 50/50')).percentages).toBe('50/50');
+  });
+
+  it('does not keep a split that no longer fits the variants in the file', async () => {
+    const payload = await clone(
+      { percentages: '33/33/34' },
+      'variants: [{ name: a }, { name: b }]'
+    );
+    expect(payload.percentages).toBe('50/50');
+  });
+
+  it('drops source settings the new analysis type does not support', async () => {
+    const fully = {
+      analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    };
+    const payload = await clone(fully, 'analysis_type: fixed_horizon');
+    expect(payload.analysis_type).toBe('fixed_horizon');
+    expect(payload).not.toHaveProperty('fully_sequential_max_duration_interval');
+    await expect(
+      clone(fully, 'analysis_type: fixed_horizon\nfully_sequential_max_duration_interval: 4w')
+    ).rejects.toThrow(/only supported when analysis_type is fully_sequential/);
+  });
+
+  it('keeps settings the file sets for the new analysis type', async () => {
+    const payload = await clone(
+      { analysis_type: 'group_sequential', group_sequential_max_duration_interval: '6w' },
+      'analysis_type: fully_sequential\nfully_sequential_max_duration_interval: 4w'
+    );
+    expect(payload.fully_sequential_max_duration_interval).toBe('4w');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
+  it('replaces a source max duration with an MDE from the file', async () => {
+    const payload = await clone(
+      { analysis_type: 'group_sequential', group_sequential_max_duration_interval: '6w' },
+      'minimum_detectable_effect: "3"'
+    );
+    expect(payload.minimum_detectable_effect).toBe('3');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
   });
 });

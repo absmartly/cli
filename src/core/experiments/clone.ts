@@ -47,6 +47,7 @@ export async function buildClonePayload(
   if (params.overrideContent) {
     const overrideTemplate = parseExperimentMarkdown(params.overrideContent, {
       defaultType: template.type ?? params.defaultType,
+      omitDefaults: true,
     });
     template = mergeTemplateOverrides(template, overrideTemplate);
   }

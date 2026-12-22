@@ -1,10 +1,36 @@
 import type { ExperimentTemplate } from './parser.js';
+import { analysisTypeResetFields } from '../payload/analysis.js';
+import { DEFAULT_ANALYSIS_TYPE } from '../payload/defaults.js';
+
+/**
+ * Drops base analysis settings that the overrides rule out: those the new
+ * analysis type does not support, and the other half of the MDE / max duration
+ * pair. Settings the overrides give themselves are merged afterwards.
+ */
+function dropReplacedAnalysisSettings(
+  merged: Record<string, unknown>,
+  overrides: ExperimentTemplate
+): void {
+  if (overrides.analysis_type) {
+    for (const key of Object.keys(analysisTypeResetFields(overrides.analysis_type)))
+      delete merged[key];
+  }
+  const analysisType = overrides.analysis_type || merged.analysis_type || DEFAULT_ANALYSIS_TYPE;
+  if (analysisType !== 'group_sequential') return;
+  if (overrides.group_sequential_max_duration_interval) delete merged.minimum_detectable_effect;
+  if (overrides.minimum_detectable_effect) delete merged.group_sequential_max_duration_interval;
+}
 
 export function mergeTemplateOverrides(
   base: ExperimentTemplate,
   overrides: ExperimentTemplate
 ): ExperimentTemplate {
   const merged = { ...base } as Record<string, unknown>;
+  dropReplacedAnalysisSettings(merged, overrides);
+  // The base split only fits the same number of variants.
+  const variantCount = overrides.variants?.length;
+  if (variantCount && String(base.percentages ?? '').split('/').length !== variantCount)
+    delete merged.percentages;
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined || value === '') continue;
     if (Array.isArray(value) && value.length === 0) continue;

@@ -52,6 +52,22 @@ export async function buildUpdateChanges(
   const changes: Partial<ExperimentInput> & Record<string, unknown> = {};
   const warnings: string[] = [];
 
+  let filePayload: Record<string, unknown> | undefined;
+  if (params.templateContent) {
+    const template = parseExperimentMarkdown(params.templateContent, {
+      defaultType: params.defaultType,
+    });
+    // The file's analysis type wins, but the builder's default does not.
+    const analysisType = template.analysis_type || params.analysisType;
+    const resolved = await buildPayloadFromTemplate(
+      client,
+      analysisType ? { ...template, analysis_type: analysisType } : template,
+      params.defaultType
+    );
+    warnings.push(...resolved.warnings);
+    filePayload = resolved.payload;
+  }
+
   if (params.name !== undefined) changes.name = params.name;
   if (params.displayName !== undefined) changes.display_name = params.displayName;
   if (params.state !== undefined) changes.state = params.state;
@@ -62,7 +78,8 @@ export async function buildUpdateChanges(
       .split(',')
       .map((p: string) => parseInt(p.trim(), 10))
       .join('/');
-  if (params.analysisType) {
+  // Resets belong to the type that is sent, so skip them when the file sets it.
+  if (params.analysisType && filePayload?.analysis_type === undefined) {
     Object.assign(changes, analysisTypeResetFields(params.analysisType));
     changes.analysis_type = params.analysisType;
     if (params.analysisType === 'group_sequential') {
@@ -167,14 +184,7 @@ export async function buildUpdateChanges(
     }
   }
 
-  if (params.templateContent) {
-    const template = parseExperimentMarkdown(params.templateContent, {
-      defaultType: params.defaultType,
-    });
-    const resolved = await buildPayloadFromTemplate(client, template, params.defaultType);
-    warnings.push(...resolved.warnings);
-    Object.assign(changes, withAnalysisReset(resolved.payload));
-  }
+  if (filePayload) Object.assign(changes, withAnalysisReset(filePayload));
 
   return { changes, warnings };
 }
