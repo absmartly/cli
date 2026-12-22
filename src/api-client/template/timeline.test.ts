@@ -218,28 +218,15 @@ still a comment
     ]);
   });
 
-  it('ends the timeline at a later Variants section', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### create
-time: 2024-03-01T09:00:00Z
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    expect(template.timeline).toEqual([{ action: 'create', time: '2024-03-01T09:00:00Z' }]);
-    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+  it.each(['Variants', 'Audience'])('rejects a %s section after the timeline', (title) => {
+    for (const heading of [`## ${title}`, `   ## ${title}`]) {
+      expect(() =>
+        parseExperimentMarkdown(`## Timeline\n### create\ntime: 2024-03-01T09:00:00Z\n${heading}\n`)
+      ).toThrow(
+        `## Timeline must be the last section; move ## ${title} above it, ` +
+          'or put it in a code block if it is part of a note'
+      );
+    }
   });
 
   it('treats a custom section titled Timeline as custom fields', () => {
@@ -257,32 +244,38 @@ Q3
     expect(template.custom_fields).toEqual({ 'Launch window': 'Q3' });
   });
 
-  it('ends the timeline at a following Description section', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### create
-time: 2024-03-01T09:00:00Z
-
-### comment
-time: 2024-03-02T09:00:00Z
-## Results
-Up 3%.
-
-## Description
-
-### Hypothesis
-
-My hypothesis text
-`);
+  it('keeps other known sections after the timeline in the last note', () => {
+    const template = parseExperimentMarkdown(
+      '## Timeline\n### create\ntime: 2024-03-01T09:00:00Z\n\n## Description\n### Hypothesis\nMine\n'
+    );
     expect(template.timeline).toEqual([
-      { action: 'create', time: '2024-03-01T09:00:00Z' },
-      { action: 'comment', time: '2024-03-02T09:00:00Z', note: '## Results\nUp 3%.' },
+      {
+        action: 'create',
+        time: '2024-03-01T09:00:00Z',
+        note: '## Description\n### Hypothesis\nMine',
+      },
     ]);
-    expect(template.custom_fields).toEqual({ Hypothesis: 'My hypothesis text' });
+    expect(template.custom_fields).toEqual({});
+  });
+
+  it('keeps report headings in the last note', () => {
+    const report =
+      '## Final Report\n\nShipped.\n\n## 1. Experiment Overview\n\n### Details\n\nA/B\n\n## Key Findings\n\n+3%';
+    const template = parseExperimentMarkdown(
+      `## Timeline\n### full_on\ntime: 2024-03-22T09:00:00Z\nfull_on_variant: 1\n\n${report}\n`,
+      { forImport: true }
+    );
+    expect(template.timeline).toEqual([
+      { action: 'full_on', time: '2024-03-22T09:00:00Z', full_on_variant: 1, note: report },
+    ]);
+  });
+
+  it('keeps a lone Final Report heading in the last full_on note', () => {
+    const template = parseExperimentMarkdown(
+      '## Timeline\n### full_on\ntime: 2024-03-22T09:00:00Z\nfull_on_variant: 1\n\n## Final Report\n',
+      { forImport: true }
+    );
+    expect(template.timeline![0]!.note).toBe('## Final Report');
   });
 });
 
@@ -337,157 +330,6 @@ second
     ]);
     expect(template.custom_fields).toEqual({});
   });
-
-  it('still ends the timeline at a real section with no entries after it', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### comment
-time: 2020-01-02T09:00:00Z
-first
-
-## Description
-
-### Hypothesis
-
-It helps.
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    expect(template.timeline).toEqual([
-      { action: 'comment', time: '2020-01-02T09:00:00Z', note: 'first' },
-    ]);
-    expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
-    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
-  });
-
-  it('reads a known heading in the last entry as a section, and records it', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### comment
-time: 2020-01-02T09:00:00Z
-Review notes:
-
-## Metrics
-
-conversion looked flat
-`);
-    expect(template.timeline).toEqual([
-      { action: 'comment', time: '2020-01-02T09:00:00Z', note: 'Review notes:' },
-    ]);
-    expect(template.timeline_end_section).toBe('Metrics');
-  });
-
-  it('keeps a known heading in the last comment when it would leave the comment empty', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### create
-time: 2020-01-01T09:00:00Z
-
-### comment
-time: 2020-01-02T09:00:00Z
-## Metrics
-flat
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    expect(template.timeline).toEqual([
-      { action: 'create', time: '2020-01-01T09:00:00Z' },
-      { action: 'comment', time: '2020-01-02T09:00:00Z', note: '## Metrics\nflat' },
-    ]);
-    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
-    expect(template.timeline_end_section).toBeUndefined();
-  });
-
-  it('does not record a used section that ends the timeline', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### create
-time: 2020-01-01T09:00:00Z
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
-    expect(template.timeline_end_section).toBeUndefined();
-  });
-
-  it('extends an empty last comment only to the next heading, keeping a custom section', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### create
-time: 2020-01-01T09:00:00Z
-
-### comment
-time: 2020-01-02T09:00:00Z
-
-## Metrics
-
-## JIRA
-
-### JIRA URL
-
-https://x
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    expect(template.timeline).toEqual([
-      { action: 'create', time: '2020-01-01T09:00:00Z' },
-      { action: 'comment', time: '2020-01-02T09:00:00Z', note: '## Metrics' },
-    ]);
-    expect(template.custom_fields).toEqual({ 'JIRA URL': 'https://x' });
-    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
-  });
 });
 
 describe('fenced code inside timeline notes', () => {
@@ -511,61 +353,30 @@ time: 2024-03-03T09:00:00Z
     }
   });
 
-  it('keeps fenced section headings in the note when the timeline ends', () => {
-    const template = parseExperimentMarkdown(`---
-name: exp
----
-
-## Timeline
-
-### comment
-time: 2020-01-02T09:00:00Z
-Example:
-
-\`\`\`
-## Variants
-### stop
-time: 2020-01-03T09:00:00Z
-\`\`\`
-
-## Description
-
-### Hypothesis
-
-It helps.
-`);
+  it('keeps fenced Variants and action headings in the note', () => {
+    const example = '```\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n```';
+    const template = parseExperimentMarkdown(
+      `## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\n${example}\n`
+    );
     expect(template.timeline).toEqual([
-      {
-        action: 'comment',
-        time: '2020-01-02T09:00:00Z',
-        note: 'Example:\n\n\`\`\`\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n\`\`\`',
-      },
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: example },
     ]);
-    expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
   });
 
-  it('can quote an Audience JSON block in a tilde fence before a real Audience section', () => {
+  it.each(['~~~', '````'])('can quote an Audience JSON block in a %s fence', (fence) => {
     const example = [
-      '~~~markdown',
+      `${fence}markdown`,
       '## Audience',
       '```json',
       '{"example":true}',
       '```',
       '### stop',
       'time: 2020-01-03T09:00:00Z',
-      '~~~',
+      fence,
     ].join('\n');
+    const audience = '## Audience\n```json\n{"operator":"and","filters":[]}\n```\n';
     const template = parseExperimentMarkdown(
-      [
-        '## Timeline',
-        '### comment',
-        'time: 2020-01-02T09:00:00Z',
-        example,
-        '## Audience',
-        '```json',
-        '{"operator":"and","filters":[]}',
-        '```',
-      ].join('\n')
+      `${audience}## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\n${example}\n`
     );
     expect(template.timeline).toEqual([
       { action: 'comment', time: '2020-01-02T09:00:00Z', note: example },
@@ -654,17 +465,16 @@ describe('indented code inside timeline notes', () => {
     ]);
   });
 
-  it('does not end the timeline at an indented section heading', () => {
+  it('keeps an indented section heading in the note', () => {
     const template = parseExperimentMarkdown(
       '## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\nExample:\n\n    ## Variants\n\nDone.\n'
     );
     expect(template.timeline![0]!.note).toBe('Example:\n\n    ## Variants\n\nDone.');
-    expect(template.timeline_end_section).toBeUndefined();
   });
 
   it('still reads headings indented by up to three spaces', () => {
     const template = parseExperimentMarkdown(
-      '   ## Timeline\n   ### create\ntime: 2020-01-01T09:00:00Z\n   ## Description\n### Hypothesis\nIt helps.\n'
+      '   ## Description\n### Hypothesis\nIt helps.\n   ## Timeline\n   ### create\ntime: 2020-01-01T09:00:00Z\n'
     );
     expect(template.timeline).toEqual([{ action: 'create', time: '2020-01-01T09:00:00Z' }]);
     expect(template.custom_fields).toEqual({ Hypothesis: 'It helps.' });
@@ -678,6 +488,15 @@ describe('a custom section named Timeline', () => {
     const template = parseExperimentMarkdown(custom, options);
     expect(template.custom_fields).toEqual({ Start: 'Next quarter' });
     expect(template.timeline).toBeUndefined();
+  });
+
+  it('may be followed by other sections', () => {
+    const template = parseExperimentMarkdown(
+      `${custom}\n## JIRA\n### URL\nhttps://x\n## Variants\n### variant_0\nname: a\n`,
+      { forImport: true }
+    );
+    expect(template.custom_fields).toEqual({ Start: 'Next quarter', URL: 'https://x' });
+    expect(template.variants!.map((v) => v.name)).toEqual(['a']);
   });
 
   it('can precede the real timeline in an import file', () => {

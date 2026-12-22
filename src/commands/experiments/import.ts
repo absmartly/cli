@@ -27,9 +27,11 @@ export const importCommand = new Command('import')
       const globalOptions = getGlobalOptions(importCommand);
       const timestampsOverride =
         options.timestamps === undefined ? undefined : parseTimestampsOverride(options.timestamps);
+      const parseWarnings: string[] = [];
       const template = parseExperimentFile(options.fromFile, {
         forImport: true,
         ignoreTimeline: timestampsOverride !== undefined,
+        warnings: parseWarnings,
         defaultType: getDefaultType(),
       });
       if (options.name !== undefined) template.name = options.name;
@@ -40,7 +42,8 @@ export const importCommand = new Command('import')
         defaultType: getDefaultType(),
         timestampsOverride,
       });
-      for (const warning of request.warnings) console.error(chalk.yellow(`Warning: ${warning}`));
+      for (const warning of [...parseWarnings, ...request.warnings])
+        console.error(chalk.yellow(`Warning: ${warning}`));
       if (globalOptions.dryRun && request.pendingScreenshots.length) {
         console.error(
           `Dry run: ${request.pendingScreenshots.length} variant screenshot(s) would be uploaded before the import`

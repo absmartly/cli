@@ -5,31 +5,30 @@ import { allStrings } from '../../test/helpers/differential.js';
 import { bySize, expectLinear } from '../../test/helpers/timing.js';
 
 describe('parseExperimentMarkdown', () => {
-  it.each([
-    [
-      'timeline comment',
-      '## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n```\n### start\ntime: 2020-01-02T09:00:00Z',
-      ['comment', 'start'],
-    ],
-    ['description', '## Description\n```', undefined],
-  ])('does not pair a stray fence in a %s with the Audience fence', (_, prefix, actions) => {
-    const result = parseExperimentMarkdown(
-      [
-        prefix,
-        '## Variants',
-        '### variant_0',
-        'name: control',
-        '### variant_1',
-        'name: treatment',
-        '## Audience',
-        '```json',
-        '{"operator":"and","filters":[]}',
-        '```',
-      ].join('\n')
-    );
-    expect(result.timeline?.map((entry) => entry.action)).toEqual(actions);
+  const variantsAndAudience = [
+    '## Variants',
+    '### variant_0',
+    'name: control',
+    '### variant_1',
+    'name: treatment',
+    '## Audience',
+    '```json',
+    '{"operator":"and","filters":[]}',
+    '```',
+  ].join('\n');
+
+  it('does not pair a stray fence in a description with the Audience fence', () => {
+    const result = parseExperimentMarkdown(`## Description\n\`\`\`\n${variantsAndAudience}`);
     expect(result.variants?.map((variant) => variant.name)).toEqual(['control', 'treatment']);
     expect(result.audience).toBe('{"operator":"and","filters":[]}');
+  });
+
+  it('rejects sections after the timeline even when a comment has a stray fence', () => {
+    expect(() =>
+      parseExperimentMarkdown(
+        `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`
+      )
+    ).toThrow(/## Timeline must be the last section; move ## Variants above it/);
   });
 
   it('should parse frontmatter fields', () => {
@@ -364,6 +363,17 @@ dash-key: e
     it('many unclosed code fences', () => {
       expectLinear(
         parse((n) => '## Foo\n' + '````x\n'.repeat(n)),
+        25_000
+      );
+    });
+
+    it('long fences around many Audience blocks', () => {
+      expectLinear(
+        parse((n) => '````x\n## Audience\n```json\n{}\n```\n````\n'.repeat(n)),
+        10_000
+      );
+      expectLinear(
+        parse((n) => '`'.repeat(n) + '\n' + '## Audience\n```json\n```\n'.repeat(n / 10)),
         25_000
       );
     });

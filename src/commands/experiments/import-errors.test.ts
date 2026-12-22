@@ -103,7 +103,18 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
     expect(processExitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('rejects a stop without a time before sending any request', async () => {
+  it.each([
+    [
+      'a stop without a time',
+      '### stop\nreason: testing\n',
+      'timeline entry 2 (stop): time is required',
+    ],
+    [
+      'a section after the timeline',
+      '## Variants\n### variant_0\nname: a\n',
+      '## Timeline must be the last section; move ## Variants above it',
+    ],
+  ])('rejects %s before sending any request', async (_, extra, message) => {
     let requests = 0;
     server.use(
       http.all(`${TEST_BASE_URL}/*`, () => {
@@ -111,11 +122,8 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
         return HttpResponse.json({ ok: true });
       })
     );
-    writeFileSync(
-      tmpFile,
-      `${TEMPLATE}\n### start\ntime: 2020-01-02T09:00:00Z\n\n### stop\nreason: testing\n`
-    );
-    expect(await runImport()).toContain('timeline entry 3 (stop): time is required');
+    writeFileSync(tmpFile, `${TEMPLATE}\n${extra}`);
+    expect(await runImport()).toContain(message);
     expect(requests).toBe(0);
   });
 
@@ -130,7 +138,10 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
     );
     writeFileSync(
       tmpFile,
-      `${TEMPLATE}\n## Variants\n### variant_0\nscreenshot: data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\n`
+      TEMPLATE.replace(
+        '## Timeline',
+        '## Variants\n### variant_0\nscreenshot: data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\n\n## Timeline'
+      )
     );
     vi.mocked(getAPIClientFromOptions).mockResolvedValue(
       createAPIClient(TEST_BASE_URL, TEST_API_KEY, { dryRun: true, showRequest: true }) as never
@@ -145,5 +156,23 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
     expect(output).toContain('2020-01-01T09:00:00.000Z');
     expect(writes).toBe(0);
     expect(processExitSpy).not.toHaveBeenCalled();
+  });
+
+  it('warns about a section lost with a timeline replaced by --timestamps', async () => {
+    respondToImport(422, { ok: false, errors: ['x'] });
+    writeFileSync(tmpFile, `${TEMPLATE}\n## Description\n### Hypothesis\nIt helps.\n`);
+    await expect(
+      importCommand.parseAsync([
+        'node',
+        'test',
+        '--from-file',
+        tmpFile,
+        '--timestamps',
+        '{"create":{"user_id":3,"at":"2020-01-01T09:00:00Z"}}',
+      ])
+    ).rejects.toThrow('process.exit: 1');
+    expect(consoleErrorSpy.mock.calls.flat().join('\n')).toContain(
+      '"## Description" after ## Timeline is ignored'
+    );
   });
 });

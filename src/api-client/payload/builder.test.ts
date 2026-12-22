@@ -530,14 +530,6 @@ describe('buildExperimentPayload', () => {
     for (const key of ['timeline', 'iteration', 'source']) expect(payload).not.toHaveProperty(key);
   });
 
-  it('does not warn about the parser timeline_end_section metadata', async () => {
-    const { warnings } = await buildExperimentPayload(
-      { name: 'exp', timeline_end_section: 'Metrics' } as ExperimentTemplate,
-      baseContext
-    );
-    expect(warnings).toEqual([]);
-  });
-
   it('does not warn about import-only keys when building for an import', async () => {
     const template = {
       name: 'exp',

@@ -45,15 +45,16 @@ const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 /** Title of a `## ` heading, or undefined for any other line (indented code included). */
 export function sectionTitle(line: string): string | undefined {
   const text = line.trim();
-  return text.startsWith('## ') && !INDENTED_CODE.test(line) ? text.slice(3) : undefined;
+  return text.startsWith('## ') && !INDENTED_CODE.test(line) ? text.slice(3).trim() : undefined;
 }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
  * Marks closed fenced code blocks, delimiters included. An explicit section
- * opener owns its closing fence: an earlier opener of that character cannot
- * look past it for a close. Bare headings alone do not break a code block.
+ * opener owns its closing fence: an earlier opener that this fence could close
+ * is a stray one and cannot look past it; a longer opener can. Bare headings
+ * alone do not break a code block.
  */
 export function fencedLines(
   lines: string[],
@@ -79,17 +80,25 @@ export function fencedLines(
     };
   });
 
-  // Each opener can see the longest compatible closing delimiter before the
-  // next explicit section fence. Two passes avoid searching ahead per opener.
+  // closable[char][n]: a fence of length n opened here would find its close.
+  // Two passes avoid searching ahead per opener, and each update costs no more
+  // than the length of a closing line.
   const canClose = new Array<boolean>(lines.length).fill(false);
-  const longestClose = { '`': 0, '~': 0 };
+  const closable: Record<'`' | '~', boolean[]> = { '`': [], '~': [] };
+  const nearestClose = { '`': 0, '~': 0 };
   for (let i = lines.length - 1; i >= 0; i--) {
     const delimiter = delimiters[i];
     if (!delimiter) continue;
     const { char, length, closes, startsSection } = delimiter;
-    canClose[i] = longestClose[char] >= length;
-    if (startsSection && canClose[i]) longestClose[char] = 0;
-    if (closes) longestClose[char] = Math.max(longestClose[char], length);
+    canClose[i] = closable[char][length] ?? false;
+    if (startsSection && canClose[i]) {
+      for (let n = 0; n <= nearestClose[char]; n++) closable[char][n] = false;
+      nearestClose[char] = 0;
+    }
+    if (closes) {
+      for (let n = 0; n <= length; n++) closable[char][n] = true;
+      nearestClose[char] = length;
+    }
   }
 
   let open: { char: string; length: number } | undefined;
@@ -235,11 +244,11 @@ function metadataKeysAt(lines: string[], from: number): Set<string> {
  * True when a timeline entry (an action heading with metadata, even if its
  * `time:` is missing) starts in `lines[from, to)`.
  */
-export function timelineEntryBetween(
+function timelineEntryBetween(
   lines: string[],
   from: number,
   to: number,
-  fenced: boolean[] = fencedLines(lines)
+  fenced: boolean[]
 ): boolean {
   for (let index = from; index < to; index++) {
     if (!fenced[index] && actionOf(lines[index]!) && metadataKeysAt(lines, index + 1).size > 0)
@@ -272,9 +281,9 @@ export function looksLikeTimeline(
 
 /**
  * Warnings for `## <title>` lines inside timeline notes that match a known or
- * custom section title. Such a heading is kept as note text when timeline
- * entries follow it (or the last comment would otherwise be empty), which is
- * not what was meant if it was written as a template section.
+ * custom section title. A timeline runs to the end of the template, so such a
+ * heading is note text, which is not what was meant if it was written as a
+ * template section.
  */
 export function timelineSectionWarnings(
   entries: TimelineEntry[],

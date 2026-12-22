@@ -4,16 +4,12 @@ import {
   looksLikeTimeline,
   parseTimeline,
   sectionTitle,
-  timelineEntryBetween,
   type TimelineEntry,
 } from './timeline.js';
 
 export const TIMELINE_SECTION = 'Timeline';
-// Sections the parser or the generated template always uses. A timeline ends
-// at the first of them that no further timeline entry follows (before the next
-// of them); other `## ` lines, and known ones with entries after them, stay
-// inside comment notes. Custom section titles come from the API, so
-// experiments import checks those (see timelineSectionWarnings).
+// Sections the parser or the generated template always uses. Import warns when
+// a timeline note holds one of these headings (see timelineSectionWarnings).
 export const KNOWN_BODY_SECTIONS = [
   'Variants',
   'Audience',
@@ -25,31 +21,22 @@ export const KNOWN_BODY_SECTIONS = [
   'Metrics',
   'Custom Fields',
 ];
-const TIMELINE_TERMINATORS = new Set<string | undefined>(KNOWN_BODY_SECTIONS);
-const isKnownSection = (line: string) => TIMELINE_TERMINATORS.has(sectionTitle(line));
+const isKnownSection = (line: string) => KNOWN_BODY_SECTIONS.includes(sectionTitle(line) ?? '');
 const isTimelineHeading = (line: string) => sectionTitle(line) === TIMELINE_SECTION;
+// Too costly to lose in a timeline note, so an error after the timeline.
+const SECTIONS_REJECTED_AFTER_TIMELINE = ['Variants', 'Audience'];
 // A standalone ```json opener after ## Audience belongs to that section.
 // This is stronger evidence of structure than a bare heading. In ambiguous
 // input prefer the Audience block; use an outer tilde fence to quote it.
 const isAudienceFence = (line: string, previousNonblank: string) =>
   sectionTitle(previousNonblank) === 'Audience' && /^ {0,3}```json$/.test(line);
 
-// Headings on lines marked in `fenced` (see fencedLines) are text, not structure.
-const isTerminator = (lines: string[], fenced: boolean[], i: number) =>
-  !fenced[i] && isKnownSection(lines[i]!);
-
-// Titles this parser knows may be indented, as in Markdown; a custom title must
-// start the line, so indented `## ` text in a field value stays there.
+// Lines marked in `fenced` (see fencedLines) are text, not headings. Titles this
+// parser knows may be indented, as in Markdown; a custom title must start the
+// line, so indented `## ` text in a field value stays there.
 const isHeading = (lines: string[], fenced: boolean[], i: number) =>
   !fenced[i] &&
   (lines[i]!.startsWith('## ') || isKnownSection(lines[i]!) || isTimelineHeading(lines[i]!));
-
-/** Index of the next known section heading at or after `from` (or lines.length). */
-function nextTerminator(lines: string[], fenced: boolean[], from: number): number {
-  let index = from;
-  while (index < lines.length && !isTerminator(lines, fenced, index)) index++;
-  return index;
-}
 
 /** Index of the next `## ` heading at or after `from` (or lines.length). */
 function nextHeading(lines: string[], fenced: boolean[], from: number): number {
@@ -58,15 +45,6 @@ function nextHeading(lines: string[], fenced: boolean[], from: number): number {
   return index;
 }
 
-/** Index of the line that ends a timeline starting at `from` (or lines.length). */
-function timelineEnd(lines: string[], fenced: boolean[], from: number): number {
-  for (let index = nextTerminator(lines, fenced, from); index < lines.length; ) {
-    const next = nextTerminator(lines, fenced, index + 1);
-    if (!timelineEntryBetween(lines, index + 1, next, fenced)) return index;
-    index = next;
-  }
-  return lines.length;
-}
 import {
   findJsonFenceBody,
   matchCustomFields,
@@ -133,11 +111,6 @@ export interface ExperimentTemplate {
   holdout_inclusion?: string;
   holdout_participation?: string[] | string;
   timeline?: TimelineEntry[];
-  /**
-   * Parser metadata: a known section that ended the timeline but sets no
-   * template field, so its text is ignored.
-   */
-  timeline_end_section?: string;
   iteration?: number;
   source?: string;
   seed?: string;
@@ -167,7 +140,10 @@ export interface ParseTemplateOptions {
   type?: string | undefined;
   /** Type used when neither `type` nor the file sets one (default test). */
   defaultType?: string | undefined;
-  /** Collects a warning when `type` overrides a different type in the file. */
+  /**
+   * Collects warnings: `type` overriding a different type in the file, and
+   * sections lost with an ignored timeline.
+   */
   warnings?: string[] | undefined;
 }
 
@@ -202,35 +178,19 @@ export function parseExperimentMarkdown(
   const sections = new Map<string, { from: number; to: number }>();
   const lines = markdownContent.split('\n');
   const fenced = fencedLines(lines, isAudienceFence);
-  let timelineRange: { from: number; to: number } | undefined;
+  let timelineStart: number | undefined;
 
   for (let index = 0; index < lines.length; index++) {
     if (!isHeading(lines, fenced, index)) continue;
     const end = nextHeading(lines, fenced, index + 1);
-    // Comment notes may hold their own `##` headings, so it runs until a
-    // known section (KNOWN_BODY_SECTIONS) with no timeline entry after it.
+    // Notes may hold their own `##` headings, so a timeline runs to the end.
     if (
       isTimelineHeading(lines[index]!) &&
       looksLikeTimeline(lines, index + 1, end, fenced, options.forImport ?? false)
     ) {
-      let stop = timelineEnd(lines, fenced, index + 1);
-      // A known heading that would leave the last comment empty (its text then
-      // lost) and that sets no template field is that comment's text instead.
-      // It runs only to the next `## ` heading of any kind, so a custom section
-      // after it stays a custom section.
-      if (
-        stop < lines.length &&
-        !sectionIsUsed(lines, fenced, stop) &&
-        lastCommentIsEmpty(lines, fenced, index + 1, stop)
-      ) {
-        stop = nextHeading(lines, fenced, stop + 1);
-      }
-      if (stop < lines.length && !sectionIsUsed(lines, fenced, stop)) {
-        template.timeline_end_section = sectionTitle(lines[stop]!)!;
-      }
-      timelineRange = { from: index + 1, to: stop };
-      index = stop - 1;
-      continue;
+      checkSectionsAfterTimeline(lines, fenced, index + 1, options);
+      timelineStart = index + 1;
+      break;
     }
     const title = lines[index]!.replace('## ', '').trim();
     if (title) sections.set(title, { from: index + 1, to: end });
@@ -256,9 +216,11 @@ export function parseExperimentMarkdown(
   }
   template.type = options.type ?? fileType ?? options.defaultType ?? 'test';
 
-  if (timelineRange && !options.ignoreTimeline) {
-    const { from, to } = timelineRange;
-    template.timeline = parseTimeline(lines.slice(from, to).join('\n'), fenced.slice(from, to));
+  if (timelineStart !== undefined && !options.ignoreTimeline) {
+    template.timeline = parseTimeline(
+      lines.slice(timelineStart).join('\n'),
+      fenced.slice(timelineStart)
+    );
   }
 
   if (template.percentage_of_traffic !== undefined) {
@@ -266,6 +228,30 @@ export function parseExperimentMarkdown(
   }
 
   return template;
+}
+
+/** Rejects or, when the notes are ignored, warns about template sections in timeline notes. */
+function checkSectionsAfterTimeline(
+  lines: string[],
+  fenced: boolean[],
+  from: number,
+  options: ParseTemplateOptions
+): void {
+  for (let index = from; index < lines.length; index++) {
+    if (fenced[index] || !isKnownSection(lines[index]!)) continue;
+    const title = sectionTitle(lines[index]!)!;
+    if (SECTIONS_REJECTED_AFTER_TIMELINE.includes(title)) {
+      throw new Error(
+        `## ${TIMELINE_SECTION} must be the last section; move ## ${title} above it, ` +
+          'or put it in a code block if it is part of a note'
+      );
+    }
+    if (options.ignoreTimeline) {
+      options.warnings?.push(
+        `"## ${title}" after ## ${TIMELINE_SECTION} is ignored; if it is a template section, move it above`
+      );
+    }
+  }
 }
 
 const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
@@ -288,46 +274,40 @@ function sectionText(lines: string[], fenced: boolean[], from: number, to: numbe
   };
 }
 
-/**
- * Applies one `## ` body section to the template. Returns whether it set
- * anything; a section that sets nothing has its text ignored.
- */
+/** Applies one `## ` body section to the template. */
 function applySection(
   template: ExperimentTemplate,
   sectionName: string,
   section: SectionText
-): boolean {
+): void {
   if (sectionName === 'Variants' && section.unfenced.includes('###')) {
     template.variants = parseVariants(section);
-    return template.variants.length > 0;
+    return;
   }
 
   if (sectionName === 'Audience') {
     const audience = findJsonFenceBody(section.content);
     if (audience) template.audience = audience.trim();
-    return Boolean(audience);
+    return;
   }
 
-  if (KNOWN_BODY_SECTION_NAMES.has(sectionName)) return false;
+  if (KNOWN_BODY_SECTION_NAMES.has(sectionName)) return;
 
   if (section.unfenced.includes('###')) {
     // Merge in place: spreading into a new object per section is quadratic
     // in the number of sections.
-    const fields = parseCustomFields(section);
-    Object.assign(template.custom_fields!, fields);
-    return Object.keys(fields).length > 0;
+    Object.assign(template.custom_fields!, parseCustomFields(section));
+    return;
   }
 
   // Fenced text with its own headings is a quoted example, so its keys are not
   // read. Other fenced keys count, but the ones outside the fence win.
-  const fencedApplied =
-    !QUOTED_HEADING.test(section.content) && applyKeyValues(template, section.content);
-  return applyKeyValues(template, section.unfenced) || fencedApplied;
+  if (!QUOTED_HEADING.test(section.content)) applyKeyValues(template, section.content);
+  applyKeyValues(template, section.unfenced);
 }
 
-/** Sets a template field from each `key: value` line. Returns whether it set anything. */
-function applyKeyValues(template: ExperimentTemplate, sectionContent: string): boolean {
-  let applied = false;
+/** Sets a template field from each `key: value` line. */
+function applyKeyValues(template: ExperimentTemplate, sectionContent: string): void {
   // `\w` already includes `_`; the old `(\w+(?:_\w+)*)` matched the same
   // keys but backtracked exponentially on `a_a_a_..._a` lines with no colon.
   const keyValuePattern = /^(\w+):[^\S\n]*(.*)$/gm;
@@ -341,38 +321,13 @@ function applyKeyValues(template: ExperimentTemplate, sectionContent: string): b
       const value = matchedValue ? matchedValue.trim() : '';
       if (value) {
         (template as Record<string, unknown>)[key] = value;
-        applied = true;
       } else {
         const listItems = parseInlineList(sectionContent, match.index + match[0].length);
         if (listItems.length > 0) {
           (template as Record<string, unknown>)[key] = listItems;
-          applied = true;
         }
       }
     }
-  }
-  return applied;
-}
-
-/** True when the `## ` section starting at `lines[start]` would set any template field. */
-function sectionIsUsed(lines: string[], fenced: boolean[], start: number): boolean {
-  const end = nextHeading(lines, fenced, start + 1);
-  const scratch: ExperimentTemplate = { custom_fields: {} };
-  return applySection(
-    scratch,
-    lines[start]!.replace('## ', '').trim(),
-    sectionText(lines, fenced, start + 1, end)
-  );
-}
-
-/** True when the last entry of the timeline in `lines[from, to)` is a comment with no text. */
-function lastCommentIsEmpty(lines: string[], fenced: boolean[], from: number, to: number): boolean {
-  try {
-    const last = parseTimeline(lines.slice(from, to).join('\n'), fenced.slice(from, to)).at(-1);
-    return last?.action === 'comment' && !last.note?.trim();
-  } catch {
-    // Invalid entries are reported when the timeline is parsed for real.
-    return false;
   }
 }
 

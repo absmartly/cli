@@ -1,4 +1,9 @@
-import type { ExperimentTemplate, VariantTemplate } from '../template/parser.js';
+import {
+  KNOWN_BODY_SECTIONS,
+  type ExperimentTemplate,
+  type VariantTemplate,
+} from '../template/parser.js';
+import { timelineSectionWarnings } from '../template/timeline.js';
 import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
 import { createNameResolver, resolveByName, type ResolverContext } from './resolver.js';
 import { buildSecondaryMetrics } from './metrics-builder.js';
@@ -377,8 +382,6 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'holdout_restart_automatically',
   'holdout_inclusion',
   'holdout_participation',
-  // Parser metadata, not a user field.
-  'timeline_end_section',
 ]);
 
 /** Template keys that only `experiments import` reads. */
@@ -399,8 +402,6 @@ export interface BuildPayloadOptions {
 export interface BuildPayloadResult {
   payload: Record<string, unknown>;
   warnings: string[];
-  /** Titles of the custom sections the template's fields were matched against. */
-  customSectionTitles?: string[];
 }
 
 export async function buildExperimentPayload(
@@ -625,12 +626,14 @@ export async function buildExperimentPayload(
   }
   warnings.push(...customFieldResult.warnings);
 
-  const customSectionTitles = [
-    ...new Set(
-      (context.customSectionFields ?? [])
-        .map((f) => f.custom_section?.title)
-        .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
-    ),
-  ];
-  return { payload, warnings, customSectionTitles };
+  const customSectionTitles = (context.customSectionFields ?? [])
+    .map((f) => f.custom_section?.title)
+    .filter((title): title is string => typeof title === 'string');
+  warnings.push(
+    ...timelineSectionWarnings(template.timeline ?? [], [
+      ...KNOWN_BODY_SECTIONS,
+      ...customSectionTitles,
+    ])
+  );
+  return { payload, warnings };
 }

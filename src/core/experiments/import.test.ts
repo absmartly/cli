@@ -131,92 +131,26 @@ https://example.com
     );
   });
 
-  it('warns when a known section heading ends the timeline', async () => {
-    const { client } = stub();
-    const endsAtMetrics = parseExperimentMarkdown(`---
-name: exp
----
-## Timeline
-### create
-time: 2020-01-01T09:00:00Z
-user: 7
-Notes:
-## Metrics
-flat
-`);
-    const request = await buildImportRequest(client, { template: endsAtMetrics });
-    expect(request.warnings).toContain(
-      'The timeline ends at "## Metrics", which sets no template field; its text is not part of the last timeline entry and is ignored'
-    );
-    expect(request.warnings.some((w) => w.includes('timeline_end_section'))).toBe(false);
-  });
-
-  it('gives no timeline warning for the normal layout with Variants after the timeline', async () => {
-    const { client } = stub();
-    const normal = parseExperimentMarkdown(`---
-name: exp
----
-## Timeline
-### create
-time: 2020-01-01T09:00:00Z
-user: 7
-
-### comment
-time: 2020-01-02T09:00:00Z
-user: 7
-Looks fine.
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
-    const request = await buildImportRequest(client, { template: normal });
-    expect(request.warnings).toEqual([]);
-    expect((request.body.variants as Array<{ name: string }>).map((v) => v.name)).toEqual([
-      'a',
-      'b',
-    ]);
-  });
-
   it('warns when a known section heading is kept inside a timeline note', async () => {
     const { client } = stub();
-    const kept = parseExperimentMarkdown(`---
-name: exp
----
-## Timeline
-### create
-time: 2020-01-01T09:00:00Z
-user: 7
-
-### comment
-time: 2020-01-02T09:00:00Z
-user: 7
-## Metrics
-flat
-
-## Variants
-
-### variant_0
-
-name: a
-
-### variant_1
-
-name: b
-`);
+    const kept = parseExperimentMarkdown(
+      '---\nname: exp\n---\n## Timeline\n### create\ntime: 2020-01-01T09:00:00Z\nuser: 7\nNotes:\n## Metrics\nflat\n'
+    );
     const request = await buildImportRequest(client, { template: kept });
     expect(request.body.timestamps).toMatchObject({
-      comment: [{ note: '## Metrics\nflat' }],
+      create: { note: 'Notes:\n## Metrics\nflat' },
     });
     expect(request.warnings).toEqual([
-      '"## Metrics" inside the timeline comment at 2020-01-02T09:00:00Z is kept as comment text; if it is a template section, move it above ## Timeline',
+      '"## Metrics" inside the timeline create at 2020-01-01T09:00:00Z is kept as comment text; if it is a template section, move it above ## Timeline',
     ]);
+  });
+
+  it('gives no warning for report headings in a timeline note', async () => {
+    const { client } = stub();
+    const report = parseExperimentMarkdown(
+      '---\nname: exp\n---\n## Timeline\n### create\ntime: 2020-01-01T09:00:00Z\nuser: 7\n## Final Report\nDone\n'
+    );
+    expect((await buildImportRequest(client, { template: report })).warnings).toEqual([]);
   });
 });
 
