@@ -1572,7 +1572,7 @@ abs experiments clone 123 --name my-clone
 abs experiments restart 123 --from-file changes.md --reason hypothesis_iteration
 ```
 
-A `clone --from-file` template only needs the fields to change; the rest, including the variant split, comes from the source. If the file changes the number of variants, the source split no longer applies; set `percentages` unless you want the default `50/50`. Variants and custom fields are each replaced as a whole when the file sets any. Changing `analysis_type` drops source settings the new type does not support. For `update`, an `analysis_type` in the file wins over `--analysis-type`. A file for `update` or `restart` that sets no analysis type or planning settings leaves the stored ones as they are.
+A `clone --from-file` template only needs the fields to change; the rest, including the variant split, comes from the source. If the file changes the number of variants, the source split no longer applies; set `percentages` unless you want the default `50/50`. Variants and custom fields are each replaced as a whole when the file sets any. Changing `analysis_type` drops source settings the new type does not support. For `update`, an `analysis_type` in the file wins over `--analysis-type`. An `update` or `restart` file leaves the stored analysis type, planning settings, alpha, power and participants as they are when it does not set them. Group sequential settings need `analysis_type: group_sequential`, stored or in the file.
 
 ### Import historical experiments
 
@@ -1584,11 +1584,13 @@ abs experiments import --from-file history.md --timestamps @timestamps.json
 
 Import records historical lifecycle actions and comments without replaying them. It requires Create and Admin permission in the experiment category. Iteration defaults to 1; later iterations require the preceding iteration to exist with a closed assignment window and inherit its seeds and datasource unless overridden. Use `--seed` and `--traffic-seed` for signed 64-bit decimal strings and `--datasource` for a datasource name or ID. In YAML, quote seed values to preserve their precision. `--state` explicitly sets the final state; template `state` is ignored, and otherwise the server derives the state from the history.
 
+Only `experiments import` reads `## Timeline`. `create`, `update`, `restart` and `clone` ignore it with a warning, so it can hold relative times such as `start_date - 8d`, and other sections may follow it. The rest of this section is about import.
+
 `## Timeline` must be the last section of the template: it runs to the end of the file, so notes can hold their own `## ` headings. A `## Variants` or `## Audience` after it is an error, and nothing is sent; move it above the timeline, or put it in a code block if it is part of a note. Other known or custom section headings stay in the note, with a warning. When an unclosed or nested code fence makes it unclear whether such a heading or a timeline entry is quoted, that is an error too. To quote text that itself contains a code fence, use a longer fence or `~~~`.
 
-Outside the timeline, `## ` headings start a section even inside a code fence, so a stray fence cannot hide one. The exception is `## Variants`, where a `## ` line in a variant's code block stays there.
+Outside an import timeline, `## ` headings start a section even inside a code fence, so a stray fence cannot hide one. The exception is `## Variants`, where a `## ` line in a variant's code block stays there.
 
-Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is anything in a fenced code block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections; `create`, `update`, `clone` and `restart` do so whenever its first entry has no `time:`. Use full ISO 8601 date-times with `Z` or an explicit offset:
+Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is anything in a fenced code block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections. The other commands also read a Timeline section as custom fields when none of its entries has a `time:` that is a date-time or relative to a date such as `start_date`. Use full ISO 8601 date-times with `Z` or an explicit offset:
 
 ```markdown
 ---
