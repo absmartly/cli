@@ -39,6 +39,7 @@ describe('update', () => {
     vi.clearAllMocks();
     mockClient = {
       updateExperiment: vi.fn().mockResolvedValue(undefined),
+      getExperiment: vi.fn().mockResolvedValue({ id: 1, analysis_type: 'group_sequential' }),
       resolveMetrics: vi.fn().mockResolvedValue([{ id: 10 }, { id: 20 }]),
       resolveTeams: vi.fn().mockResolvedValue([{ id: 1 }]),
       resolveTags: vi.fn().mockResolvedValue([{ id: 5 }]),

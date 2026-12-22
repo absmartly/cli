@@ -152,7 +152,7 @@ describe('restart', () => {
       warnings: [],
     });
     const { changes } = await buildRestartChanges(
-      {} as never,
+      { getExperiment: async () => ({ analysis_type: 'group_sequential' }) } as never,
       {
         experimentId: id(1),
         defaultType: 'test',

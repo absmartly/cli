@@ -151,7 +151,13 @@ describe.each([
       await build(
         {
           ...client,
-          getExperiment: async () => ({ ...stored, analysis_type: analysisType }),
+          getExperiment: async () => ({
+            ...stored,
+            required_alpha: analysisType ? '0.05' : null,
+            required_power: analysisType ? '0.9' : null,
+            baseline_participants_per_day: analysisType ? '1200' : null,
+            analysis_type: analysisType,
+          }),
         } as never,
         {
           experimentId: 1 as ExperimentId,
@@ -168,6 +174,36 @@ describe.each([
       /^(analysis_type|minimum_detectable_effect|(group|fully)_sequential_.*)$/.test(key)
     );
     expect(analysisKeys).toEqual([]);
+  });
+
+  it.each(['', 'analysis_type: fully_sequential\n'])(
+    'keeps stored alpha, power and participants unless the file sets them (%j)',
+    async (fields) => {
+      const keep = await changesFor(fields);
+      for (const field of ['required_alpha', 'required_power', 'baseline_participants_per_day'])
+        expect(keep).not.toHaveProperty(field);
+      const set = await changesFor(`${fields}required_alpha: "0.01"\nbaseline_participants: 50\n`);
+      expect(set).toMatchObject({ required_alpha: '0.01', baseline_participants_per_day: 50 });
+      expect(set).not.toHaveProperty('required_power');
+    }
+  );
+
+  it('sends the defaults that nothing is stored for', async () => {
+    const changes = await changesFor('', '');
+    expect(changes).toMatchObject({
+      analysis_type: 'group_sequential',
+      required_alpha: '0.1',
+      required_power: '0.8',
+      baseline_participants_per_day: '33',
+    });
+  });
+
+  it('rejects group sequential settings the stored analysis type would ignore', async () => {
+    await expect(
+      changesFor('group_sequential_max_duration_interval: 9w\n', 'fixed_horizon')
+    ).rejects.toThrow(
+      'group_sequential_max_duration_interval is only supported when analysis_type is group_sequential, not fixed_horizon'
+    );
   });
 
   it('applies planning settings to the stored analysis type', async () => {
