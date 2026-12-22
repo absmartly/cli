@@ -82,15 +82,20 @@ export interface UserLookup {
 }
 
 /**
+ * Users matching an email, "First Last" or "Name <email>" reference. Archived
+ * users only count when no active user matches.
+ */
+export function matchUserRef(lookup: UserLookup, ref: string): LookupUser[] {
+  const raw = ref.trim();
+  const matches = lookup.matching((extractAngleBracketed(raw) ?? raw).toLowerCase());
+  const active = matches.filter((user) => !user.archived);
+  return active.length > 0 ? active : matches;
+}
+
+/**
  * Indexes users once so resolving each template reference is a map lookup
  * rather than a scan of every user (which was quadratic in owners x users).
  */
-/** Users matching an email, "First Last" or "Name <email>" reference. */
-export function matchUserRef(lookup: UserLookup, ref: string): LookupUser[] {
-  const raw = ref.trim();
-  return lookup.matching((extractAngleBracketed(raw) ?? raw).toLowerCase());
-}
-
 export function indexUsers(users: ResolverContext['users']): UserLookup {
   const byEmail = new Map<string, LookupUser>();
   const byEmailOrName = new Map<string, LookupUser[]>();
@@ -562,6 +567,7 @@ export async function buildExperimentPayload(
   if (template.teams && template.teams.length > 0 && context.teams) {
     const teamByName = new Map<string, (typeof context.teams)[number]>();
     for (const team of context.teams) {
+      if (typeof team.name !== 'string') continue; // ID-only placeholder
       const key = team.name.toLowerCase();
       if (!teamByName.has(key)) teamByName.set(key, team);
     }

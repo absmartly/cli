@@ -3,7 +3,13 @@ export interface ResolverContext {
   unitTypes: Array<{ id: number; name: string }>;
   metrics: Array<{ id: number; name: string }>;
   goals: Array<{ id: number; name: string }>;
-  users?: Array<{ id: number; email: string; first_name?: string; last_name?: string }>;
+  users?: Array<{
+    id: number;
+    email: string;
+    first_name?: string;
+    last_name?: string;
+    archived?: boolean;
+  }>;
   teams?: Array<{ id: number; name: string }>;
   experimentTags?: Array<{ id: number; tag: string }>;
   switchbackClusters?: Array<{ id: number; name: string }>;
@@ -25,7 +31,8 @@ export function resolveByName<T extends { id: number; name: string }>(
   nameOrId: string,
   entityType: string
 ): T {
-  const trimmed = nameOrId.trim();
+  // YAML reads an unquoted ID as a number.
+  const trimmed = String(nameOrId).trim();
   const asInt = parseInt(trimmed, 10);
 
   if (!isNaN(asInt) && String(asInt) === trimmed) {

@@ -393,6 +393,7 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
         http.get(`${BASE_URL}/teams`, ({ request }) => {
           const params = new URL(request.url).searchParams;
           expect(params.get('include_archived')).toBe('1');
+          expect(params.get('archived')).toBe('1');
           return HttpResponse.json({ teams: [] });
         })
       );
@@ -481,6 +482,7 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
       );
       await client.listUsers({ includeArchived: true });
       expect(new URL(capturedUrl!).searchParams.get('include_archived')).toBe('1');
+      expect(new URL(capturedUrl!).searchParams.get('archived')).toBe('1');
     });
 
     it('should not send native filter params when omitted', async () => {

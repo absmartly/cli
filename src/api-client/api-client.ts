@@ -799,7 +799,11 @@ export class APIClient {
     } = {}
   ): Promise<Team[]> {
     const params: Record<string, string> = {};
-    if (options.includeArchived || options.archived) params.include_archived = '1';
+    if (options.includeArchived || options.archived) {
+      params.include_archived = '1';
+      // The name the backend's list route reads.
+      params.archived = '1';
+    }
     if (options.items !== undefined) params.items = String(options.items);
     if (options.page !== undefined) params.page = String(options.page);
     if (options.search) params.search = options.search;
@@ -844,7 +848,11 @@ export class APIClient {
       items: String(options.items ?? 100),
       page: String(options.page ?? 1),
     };
-    if (options.includeArchived) params.include_archived = '1';
+    if (options.includeArchived) {
+      params.include_archived = '1';
+      // The name the backend's list route reads.
+      params.archived = '1';
+    }
     if (options.search) params.search = options.search;
     if (options.sort) params.sort = options.sort;
     if (options.sort_asc !== undefined) params.sort_asc = String(options.sort_asc);

@@ -178,3 +178,11 @@ switchback_burn_in: 30m
     });
   });
 });
+
+describe('archived records outside an import', () => {
+  it('lists only active applications and unit types', async () => {
+    const { client } = await build('---\nname: exp\nunit_type: user_id\n---\n');
+    expect(client.listUnitTypes).toHaveBeenCalledWith(undefined);
+    expect(client.listApplications).toHaveBeenCalledWith(undefined);
+  });
+});

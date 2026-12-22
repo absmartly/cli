@@ -13,6 +13,21 @@ import { resolveHoldoutIds } from '../payload/holdout.js';
 // metric or owner name costs one search request.
 export const MAX_TEMPLATE_SEARCHES = 100;
 
+/**
+ * For lists that include archived records: an archived record sharing its name
+ * with an active one becomes an ID-only placeholder, so the name resolves to
+ * the active record and the archived one is still found by ID.
+ */
+function preferActiveNames<T extends { id: number; name: string; archived?: boolean }>(
+  items: T[]
+): T[] {
+  const key = (item: T) => item.name?.toLowerCase();
+  const active = new Set(items.filter((item) => !item.archived).map(key));
+  return items.map((item) =>
+    item.archived && active.has(key(item)) ? ({ id: item.id, archived: true } as T) : item
+  );
+}
+
 export async function buildPayloadFromTemplate(
   client: APIClient,
   template: ExperimentTemplate,
@@ -33,6 +48,10 @@ export async function buildPayloadFromTemplate(
     throw new Error(`Template lists more than ${MAX_TEMPLATE_SEARCHES} holdouts`);
   }
 
+  // Closed history may reference records archived since. Custom fields are not
+  // widened: the import endpoint only accepts active ones.
+  const withArchived = options.forImport ? { archived: true } : undefined;
+
   const [
     applications,
     unitTypes,
@@ -44,8 +63,8 @@ export async function buildPayloadFromTemplate(
     switchbackClusters,
     holdoutIds,
   ] = await Promise.all([
-    client.listApplications(),
-    client.listUnitTypes(),
+    client.listApplications(withArchived),
+    client.listUnitTypes(withArchived),
     client.listCustomSectionFields(),
     metricNames.length > 0
       ? resolveBySearch(
@@ -65,29 +84,31 @@ export async function buildPayloadFromTemplate(
           }
         )
       : Promise.resolve([]),
-    template.teams?.length ? client.listTeams() : Promise.resolve([]),
+    template.teams?.length ? client.listTeams(withArchived) : Promise.resolve([]),
     template.tags?.length ? client.listExperimentTags() : Promise.resolve([]),
     template.randomization_type === 'switchback' && template.switchback_cluster != null
       ? resolveBySearch([String(template.switchback_cluster)], (search) =>
-          // Closed history may reference a since-archived cluster.
-          client.listSwitchbackClusters({ search, ...(options.forImport && { archived: true }) })
+          client.listSwitchbackClusters({ search, ...withArchived })
         )
       : Promise.resolve([]),
     resolveHoldoutIds(participation, (search) => client.searchHoldouts(search)),
   ]);
 
+  const resolvable = <T extends { id: number; name: string; archived?: boolean }>(items: T[]) =>
+    options.forImport ? preferActiveNames(items) : items;
+
   return buildExperimentPayload(
     template,
     {
-      applications,
-      unitTypes,
-      metrics,
+      applications: resolvable(applications),
+      unitTypes: resolvable(unitTypes),
+      metrics: resolvable(metrics),
       goals: [],
       customSectionFields,
       users,
-      teams,
+      teams: resolvable(teams),
       experimentTags,
-      switchbackClusters,
+      switchbackClusters: resolvable(switchbackClusters),
       holdoutIds,
     },
     defaultType,
