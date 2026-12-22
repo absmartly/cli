@@ -75,22 +75,19 @@ export async function buildPayloadFromOptions(
   input: CreateFromOptionsInput,
   client?: APIClient
 ): Promise<Record<string, unknown>> {
-  if (
-    !isSwitchback(input.randomizationType) &&
-    input.switchback &&
-    hasSwitchbackInput(input.switchback)
-  ) {
+  const switchback = isSwitchback(input.randomizationType);
+  if (!switchback && input.switchback && hasSwitchbackInput(input.switchback)) {
     throw new Error('Switchback options need --randomization-type switchback');
   }
   if (input.type !== 'holdout' && input.holdout && hasHoldoutInput(input.holdout)) {
     throw new Error('Holdout options need --type holdout');
   }
-  if (isSwitchback(input.randomizationType) && (input.unitType || input.audience)) {
+  if (switchback && (input.unitType || input.audience)) {
     throw new Error(
       '--unit-type and --audience do not apply to switchback experiments; the unit type comes from the switchback cluster'
     );
   }
-  if (isSwitchback(input.randomizationType) && !client) {
+  if (switchback && !client) {
     throw new Error('Switchback experiments need an API client to resolve the cluster');
   }
 
@@ -200,7 +197,7 @@ export async function buildPayloadFromOptions(
       data.experiment_tags = resolved.map((t) => ({ experiment_tag_id: t.id }));
     }
 
-    if (isSwitchback(input.randomizationType)) {
+    if (switchback) {
       const clusterRef = input.switchback?.cluster;
       const clusters = clusterRef
         ? await resolveBySearch([clusterRef], (search) => client.listSwitchbackClusters({ search }))
