@@ -176,10 +176,11 @@ export async function experimentToMarkdown(
       | { name?: string; switchback_cluster_id?: number; id?: number }
       | undefined;
     scalar('randomization_type', 'switchback');
-    scalar(
-      'switchback_cluster',
-      cluster?.name ?? cluster?.switchback_cluster_id ?? cluster?.id ?? exp.switchback_cluster_id
-    );
+    const clusterId = exp.switchback_cluster_id ?? cluster?.switchback_cluster_id ?? cluster?.id;
+    // Names can look like IDs, so the ID is exported when known. A name is
+    // always quoted, or YAML would read one such as 001 as a number.
+    if (clusterId != null) scalar('switchback_cluster', clusterId);
+    else if (cluster?.name) parts.push(`switchback_cluster: ${JSON.stringify(cluster.name)}\n`);
     if (Array.isArray(exp.switchback_cluster_values)) {
       parts.push(
         `switchback_cluster_values: ${JSON.stringify(exp.switchback_cluster_values.map((value) => String(value)))}\n`

@@ -871,3 +871,33 @@ describe('new experiment designs', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('switchback cluster identity', () => {
+  const clusters = [
+    { id: 1, name: 'Other' },
+    { id: 7, name: '001' },
+  ];
+  it.each([
+    ['ID', { switchback_cluster_id: 7, switchback_cluster: { id: 7, name: '001' } }],
+    ['nested ID', { switchback_cluster: { switchback_cluster_id: 7, name: '001' } }],
+    ['name only', { switchback_cluster: { name: '001' } }],
+  ])('resolves the exported cluster from its %s', async (_, fields) => {
+    const markdown = await experimentToMarkdown({
+      id: 1,
+      name: 'sb',
+      randomization_type: 'switchback',
+      switchback_period_interval: '6h',
+      switchback_duration_interval: '144h',
+      switchback_burn_in: '30m',
+      ...fields,
+    } as unknown as Experiment);
+    const { payload } = await buildExperimentPayload(parseExperimentMarkdown(markdown), {
+      applications: [],
+      unitTypes: [],
+      goals: [],
+      metrics: [],
+      switchbackClusters: clusters,
+    });
+    expect(payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
+  });
+});
