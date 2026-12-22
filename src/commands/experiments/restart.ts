@@ -20,6 +20,7 @@ import {
   validateRestartParams,
   buildRestartChanges,
   restartExperiment,
+  restartTargetType,
   VALID_RESTART_REASONS,
   VALID_RESTART_TYPES,
 } from '../../core/experiments/restart.js';
@@ -65,22 +66,17 @@ restartCommand.action(
     let changes: Partial<ExperimentInput> | undefined;
 
     if (options.interactive) {
+      const targetType = restartTargetType(options.asType, getDefaultType());
       const experiment = await client.getExperiment(id);
       const md = await experimentToMarkdown(experiment);
+      // The export carries the source's type, which --as-type replaces.
       const template = parseExperimentMarkdown(md, {
-        defaultType: options.asType || getDefaultType(),
+        type: options.asType ? targetType : undefined,
+        defaultType: targetType,
       });
-      const edited = await runInteractiveEditor(
-        client,
-        template,
-        options.asType || getDefaultType()
-      );
+      const edited = await runInteractiveEditor(client, template, targetType);
       if (!edited) return;
-      const result = await buildPayloadFromTemplate(
-        client,
-        edited,
-        options.asType || getDefaultType()
-      );
+      const result = await buildPayloadFromTemplate(client, edited, targetType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`Warning: ${warning}`));
       }

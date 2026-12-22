@@ -343,6 +343,20 @@ describe('restart command', () => {
     );
   });
 
+  it('opens an exported feature as a test with --as-type experiment --interactive', async () => {
+    const { experimentToMarkdown } = await import('../../api-client/template/serializer.js');
+    vi.mocked(experimentToMarkdown).mockResolvedValueOnce('---\nname: flag\ntype: feature\n---\n');
+    vi.mocked(runInteractiveEditor).mockResolvedValueOnce(null);
+    await restartCommand.parseAsync(['42', '--as-type', 'experiment', '--interactive'], {
+      from: 'user',
+    });
+    expect(runInteractiveEditor).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ type: 'test' }),
+      'test'
+    );
+  });
+
   it('should restart with default options', async () => {
     await restartCommand.parseAsync(['node', 'test', '42']);
 

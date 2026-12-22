@@ -178,3 +178,46 @@ describe('clone overrides', () => {
     expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
   });
 });
+
+describe('restart with --as-type', () => {
+  const field = (id: number, type: string) => ({
+    id,
+    title: 'Hypothesis',
+    type: 'text',
+    custom_section: { type, title: 'Description' },
+  });
+  const restartClient = {
+    ...client,
+    listCustomSectionFields: async () => [field(1, 'test'), field(2, 'feature')],
+    searchHoldouts: async () => [],
+  };
+  const restart = async (params: Record<string, unknown>) =>
+    (
+      await buildRestartChanges(
+        restartClient as never,
+        { experimentId: 1 as ExperimentId, defaultType: 'feature', ...params } as never
+      )
+    ).changes as Record<string, unknown>;
+
+  it('builds a type-less file as a test for --as-type experiment', async () => {
+    const changes = await restart({
+      asType: 'experiment',
+      templateContent:
+        '---\nname: exp\nholdout_participation: ["30:out"]\n---\n## Description\n### Hypothesis\nMine\n',
+    });
+    expect(changes).toMatchObject({
+      type: 'test',
+      holdout_participation: [{ holdout_experiment_id: 30, mode: 'out' }],
+      custom_section_field_values: { 1: { type: 'text', value: 'Mine' } },
+    });
+  });
+
+  it.each([
+    ['experiment', 1],
+    ['feature', 2],
+    [undefined, 2],
+  ])('resolves --field values for the target type (%s)', async (asType, id) => {
+    const changes = await restart({ asType, customFieldValues: { Hypothesis: 'Mine' } });
+    expect(changes.custom_section_field_values).toEqual({ [id]: { type: 'text', value: 'Mine' } });
+  });
+});

@@ -26,6 +26,12 @@ export const VALID_RESTART_REASONS = [
 
 export const VALID_RESTART_TYPES = ['feature', 'experiment'] as const;
 
+/** API type the restarted iteration will have; the CLI and its users say experiment for test. */
+export function restartTargetType(asType: string | undefined, defaultType: string): string {
+  const type = asType || defaultType;
+  return type === 'experiment' ? 'test' : type;
+}
+
 export interface RestartExperimentParams {
   experimentId: ExperimentId;
   note?: string;
@@ -65,16 +71,13 @@ export async function buildRestartChanges(
 ): Promise<{ changes: Partial<ExperimentInput> | undefined; warnings: string[] }> {
   let changes: Partial<ExperimentInput> | undefined;
   const warnings: string[] = [];
+  const targetType = restartTargetType(params.asType, params.defaultType);
 
   if (params.templateContent) {
     const newTemplate = parseExperimentMarkdown(params.templateContent, {
-      defaultType: params.asType || params.defaultType,
+      defaultType: targetType,
     });
-    const result = await buildPayloadFromTemplate(
-      client,
-      newTemplate,
-      params.asType || params.defaultType
-    );
+    const result = await buildPayloadFromTemplate(client, newTemplate, targetType);
     warnings.push(...result.warnings);
     changes = withAnalysisReset(result.payload) as Partial<ExperimentInput>;
   }
@@ -83,7 +86,7 @@ export async function buildRestartChanges(
     if (!changes) changes = {} as Partial<ExperimentInput>;
     const fieldValues = await resolveCustomFieldValues(client, {
       customFieldValues: params.customFieldValues,
-      defaultType: params.defaultType,
+      defaultType: targetType,
     });
     if (Object.keys(fieldValues).length > 0) {
       (changes as Record<string, unknown>).custom_section_field_values = fieldValues;
