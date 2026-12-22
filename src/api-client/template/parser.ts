@@ -27,7 +27,7 @@ const isTimelineHeading = (line: string) => sectionTitle(line) === TIMELINE_SECT
 const SECTIONS_REJECTED_AFTER_TIMELINE = ['Variants', 'Audience'];
 // A standalone ```json opener after ## Audience belongs to that section.
 // This is stronger evidence of structure than a bare heading. In ambiguous
-// input prefer the Audience block; use an outer tilde fence to quote it.
+// input prefer the Audience block; use a longer or tilde outer fence to quote it.
 const isAudienceFence = (line: string, previousNonblank: string) =>
   sectionTitle(previousNonblank) === 'Audience' && /^ {0,3}```json$/.test(line);
 
