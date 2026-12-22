@@ -58,6 +58,11 @@ export interface Fences {
    * real. They are 0 in `clear`.
    */
   unclear: boolean[];
+  /**
+   * First and last line of the part a stray fence puts in doubt: lines between
+   * its unclear blocks may be quoted text instead.
+   */
+  doubt: { from: number; to: number } | undefined;
 }
 
 /**
@@ -109,7 +114,10 @@ export function fencedLines(lines: string[]): Fences {
     if (from < lastDoubt) unclear.fill(true, from, to + 1);
     else clear.fill(index + 1, from, to + 1);
   }
-  return { clear, unclear };
+  const from = blocks[0]?.from ?? lines.length;
+  const doubt =
+    from < lastDoubt ? { from, to: Math.max(lastDoubt, unclear.lastIndexOf(true)) } : undefined;
+  return { clear, unclear, doubt };
 }
 
 /** True for a real calendar date-time in the import endpoint's strict format. */
@@ -216,7 +224,7 @@ export function parseTimeline(content: string, fenced?: number[]): TimelineEntry
     // Inside an entry, an action-named heading with no metadata is a heading
     // in the note text. With metadata it is an entry, so that a forgotten time
     // is an error rather than a lifecycle action lost in the previous note.
-    if (action && (!current || metadataKeysAt(lines, index + 1).size > 0)) {
+    if (action && (!current || metadataAt(lines, index + 1).size > 0)) {
       flush();
       current = { action, lines: [] };
     } else if (current) {
@@ -231,17 +239,17 @@ export function parseTimeline(content: string, fenced?: number[]): TimelineEntry
   return entries;
 }
 
-/** Keys of the metadata block that starts at `from`, after any blank lines. */
-function metadataKeysAt(lines: string[], from: number): Set<string> {
-  const keys = new Set<string>();
+/** The metadata block that starts at `from`, after any blank lines. */
+function metadataAt(lines: string[], from: number): Map<string, string> {
+  const found = new Map<string, string>();
   let index = from;
   while (index < lines.length && lines[index]!.trim() === '') index++;
   for (; index < lines.length; index++) {
     const metadata = metadataOf(lines[index]!);
     if (!metadata) break;
-    keys.add(metadata.key);
+    found.set(metadata.key, metadata.value);
   }
-  return keys;
+  return found;
 }
 
 /**
@@ -249,7 +257,7 @@ function metadataKeysAt(lines: string[], from: number): Set<string> {
  * metadata, even if its `time:` is missing.
  */
 export function startsEntry(lines: string[], index: number): boolean {
-  return actionOf(lines[index]!) !== undefined && metadataKeysAt(lines, index + 1).size > 0;
+  return actionOf(lines[index]!) !== undefined && metadataAt(lines, index + 1).size > 0;
 }
 
 /**
@@ -257,7 +265,7 @@ export function startsEntry(lines: string[], index: number): boolean {
  * metadata from (more) metadata, which would then be read as note text.
  */
 export function splitsEntry(lines: string[], index: number): boolean {
-  if (!FENCE_OPEN.test(lines[index]!) || metadataKeysAt(lines, index + 1).size === 0) return false;
+  if (!FENCE_OPEN.test(lines[index]!) || metadataAt(lines, index + 1).size === 0) return false;
   if (index > 0 && metadataOf(lines[index - 1]!)) return true;
   let previous = index - 1;
   while (previous >= 0 && lines[previous]!.trim() === '') previous--;
@@ -265,28 +273,40 @@ export function splitsEntry(lines: string[], index: number): boolean {
 }
 
 /**
- * True when the `## Timeline` body in `lines[from, to)` is a timeline rather
- * than a custom section of that name with a field called e.g. Start. Both
- * start with an action heading. Normally that entry must have a `time:` line;
- * for an import any entry with metadata is enough, so that a malformed
- * timeline is reported instead of read as custom fields.
+ * True when the `## Timeline` body in `lines[from, to)` is an import timeline
+ * rather than a custom section of that name with a field called e.g. Start.
+ * Any entry with metadata is enough, so that a malformed timeline is reported
+ * instead of read as custom fields.
  */
-export function looksLikeTimeline(
-  lines: string[],
-  from: number,
-  to: number,
-  forImport: boolean
-): boolean {
+export function looksLikeTimeline(lines: string[], from: number, to: number): boolean {
   let first = from;
   while (first < to && lines[first]!.trim() === '') first++;
-  // For an import, a fence before the first entry is an error in parseTimeline.
-  const isFence = first < to && forImport && FENCE_OPEN.test(lines[first]!);
-  if (first === to || !(isFence || actionOf(lines[first]!))) return false;
-  if (!forImport) return metadataKeysAt(lines, first + 1).has('time');
+  // A fence before the first entry is an error in parseTimeline.
+  if (first === to || !(FENCE_OPEN.test(lines[first]!) || actionOf(lines[first]!))) return false;
   const { clear } = fencedLines(lines.slice(first, to));
   return clear.some(
     (block, i) => (!block && startsEntry(lines, first + i)) || splitsEntry(lines, first + i)
   );
+}
+
+// A date-time, or a time relative to the experiment's dates such as
+// `start_date - 8d + 12h`, which other tools resolve.
+const TIMELINE_TIME =
+  /^(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}\S*|(?:[a-z]+(?:_[a-z]+)*_date|now)(?:\s*[+-]\s*\d+[a-z]+)*)$/i;
+
+/** True for a timeline entry at `lines[index]` with a recognisable time. */
+export function startsTimedEntry(lines: string[], index: number): boolean {
+  return (
+    actionOf(lines[index]!) !== undefined &&
+    TIMELINE_TIME.test(metadataAt(lines, index + 1).get('time') ?? '')
+  );
+}
+
+/** True for an action heading followed by any `key: value` line, known or not. */
+export function startsAnyEntry(lines: string[], index: number): boolean {
+  if (!actionOf(lines[index]!)) return false;
+  const next = lines.slice(index + 1).find((line) => line.trim() !== '');
+  return next !== undefined && METADATA_LINE.test(next.trim());
 }
 
 /**

@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { APIClient } from '../../api-client/api-client.js';
-import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
+import { parseExperimentMarkdown as parseTemplate } from '../../api-client/template/parser.js';
 import { DryRunError } from '../../api-client/http-client.js';
 import { buildImportRequest, importExperiment } from './import.js';
+
+const parseExperimentMarkdown = (content: string) => parseTemplate(content, { forImport: true });
 
 const template = parseExperimentMarkdown(`---
 name: checkout_history
@@ -157,8 +159,7 @@ https://example.com
 describe('archived records in an import', () => {
   const history = (fields: string) =>
     parseExperimentMarkdown(
-      `---\nname: old\n${fields}---\n## Timeline\n### create\ntime: 2020-01-01T09:00:00Z\nuser: 7\n\n### stop\ntime: 2020-02-01T09:00:00Z\nuser: 7\nreason: testing\n`,
-      { forImport: true }
+      `---\nname: old\n${fields}---\n## Timeline\n### create\ntime: 2020-01-01T09:00:00Z\nuser: 7\n\n### stop\ntime: 2020-02-01T09:00:00Z\nuser: 7\nreason: testing\n`
     );
   // Like the API: archived rows are listed only when asked for.
   const catalogue =

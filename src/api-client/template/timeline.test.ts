@@ -5,9 +5,14 @@ import {
   isFullTimestamp,
   timelineSectionWarnings,
 } from './timeline.js';
-import { parseExperimentMarkdown } from './parser.js';
+import { parseExperimentMarkdown as parseTemplate, type ParseTemplateOptions } from './parser.js';
 import { experimentToMarkdown } from './serializer.js';
 import type { Experiment } from '../types.js';
+
+const parseExperimentMarkdown = (
+  content: string,
+  options: ParseTemplateOptions = { forImport: true }
+) => parseTemplate(content, options);
 
 const README_EXAMPLE = `
 ### create

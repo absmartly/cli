@@ -382,6 +382,8 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'holdout_restart_automatically',
   'holdout_inclusion',
   'holdout_participation',
+  // Parser metadata, not a user field.
+  'parse_warnings',
 ]);
 
 /** Template keys that only `experiments import` reads. */
@@ -410,7 +412,7 @@ export async function buildExperimentPayload(
   defaultType = 'test',
   options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
-  const warnings: string[] = [];
+  const warnings: string[] = [...(template.parse_warnings ?? [])];
 
   const importOnly: readonly string[] = IMPORT_ONLY_TEMPLATE_KEYS;
   const ignoredImportKeys: string[] = [];

@@ -27,7 +27,8 @@ describe('parseExperimentMarkdown', () => {
   it('rejects sections after the timeline even when a comment has a stray fence', () => {
     expect(() =>
       parseExperimentMarkdown(
-        `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`
+        `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`,
+        { forImport: true }
       )
     ).toThrow(/"## Variants" after ## Timeline .* close the stray fence, move the section above/);
   });
@@ -562,11 +563,16 @@ describe('a stray code fence', () => {
     '',
     'Draft:',
     FENCE,
-    'some code',
+    '### stop',
+    'time: 2020-01-04T09:00:00Z',
     FENCE,
     '### comment',
     'time: 2020-01-02T09:00:00Z',
     'Looks fine',
+    '~~~',
+    '### stop',
+    'time: 2020-01-04T09:00:00Z',
+    '~~~',
     '### stop',
     'time: 2020-01-03T09:00:00Z',
     'reason: testing',
@@ -592,7 +598,8 @@ describe('a stray code fence', () => {
   });
 
   it('in a timeline comment is an error when it could hide Variants', () => {
-    expect(() => parse([...timeline, FENCE, ...variants], true)).toThrow(
+    const comment = timeline.slice(0, 3);
+    expect(() => parse([...comment, FENCE, ...variants], true)).toThrow(
       /"## Variants" after ## Timeline is in an unclear code block; close the stray fence, move the section above ## Timeline, or quote it with a longer or ~~~ fence/
     );
   });
@@ -603,6 +610,23 @@ describe('a stray code fence', () => {
     expect(() => parse([...timeline, ...quoted, 'x', FENCE], true)).toThrow(/unclear code block/);
     for (const outer of ['~~~', '````'])
       expect(() => parse([...timeline, outer, ...audience, outer], true)).not.toThrow();
+  });
+
+  it.each([FENCE, '~~~'])('%s before a quoted entry never makes it a real one', (fence) => {
+    const quoted = [fence, '### stop', 'time: 2020-01-04T09:00:00Z', fence];
+    const lines = [...timeline.slice(0, 3), 'note', fence, ...quoted];
+    expect(() => parse(lines, true)).toThrow(/"### stop" after ## Timeline is in an unclear/);
+  });
+
+  it('in the Audience block is an error rather than part of the audience', () => {
+    const json = '{"filter":[]}';
+    for (const lines of [
+      ['## Audience', `${FENCE}json`, `${FENCE}json`, json, FENCE],
+      ['## Audience', `${FENCE}json`, 'prose', json, FENCE, FENCE, 'x'],
+    ])
+      expect(() => parse(lines)).toThrow(/The ## Audience .*stray/);
+    // As on main, a clear block that is not JSON is sent as-is, with a warning.
+    expect(parse(['## Audience', `${FENCE}json`, '{oops', FENCE]).audience).toBe('{oops');
   });
 
   const templates: Array<[string, boolean, string[]]> = [
@@ -635,18 +659,66 @@ describe('a stray code fence', () => {
       const thrown: number[] = [];
       for (let at = 0; at <= lines.length; at++) {
         if (ownFences.has(at)) continue;
-        let actual;
-        try {
-          actual = result([...lines.slice(0, at), FENCE, ...lines.slice(at)], forImport);
-        } catch {
-          thrown.push(at);
-          continue;
+        for (const stray of [FENCE, '~~~']) {
+          let actual;
+          try {
+            actual = result([...lines.slice(0, at), stray, ...lines.slice(at)], forImport);
+          } catch {
+            thrown.push(at);
+            continue;
+          }
+          expect(actual, `${stray} before line ${at}`).toEqual(expected);
         }
-        expect(actual, `fence before line ${at}`).toEqual(expected);
       }
       // Errors are for the frontmatter and the timeline only.
       const timelineAt = forImport ? lines.indexOf('## Timeline') : lines.length + 1;
       expect(thrown.filter((at) => at > 2 && at <= timelineAt)).toEqual([]);
     }
   );
+});
+
+describe('a timeline outside experiments import', () => {
+  const head = '## Variants\n### variant_0\nname: a\n### variant_1\nname: b\n';
+  const ignored = '## Timeline is only used by experiments import and is ignored';
+
+  it.each([
+    [
+      'relative times',
+      '### create\ntime: start_date - 8d\n\n### start\ntime: start_date + 7d + 3h\n',
+    ],
+    ['a bad time', '### create\ntime: 2020-01-01T9:00\n### start\ntime: end_date\n'],
+    ['a missing time', '### create\ntime: start_date\n### stop\nreason: testing\n'],
+    ['an unknown key', '### comment\nexisting: alert\n### start\ntime: start_date\n'],
+    ['a stray fence', '### create\ntime: start_date\n```\n### start\ntime: end_date\n```\n```js\n'],
+  ])('is ignored with a warning when it has %s', (_, body) => {
+    const template = parseExperimentMarkdown(`${head}## Timeline\n${body}`);
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+    expect(template.custom_fields).toEqual({});
+    expect(template).not.toHaveProperty('timeline');
+    expect(template.parse_warnings).toContain(ignored);
+  });
+
+  it('keeps the sections after it', () => {
+    const template = parseExperimentMarkdown(
+      `## Timeline\n### create\ntime: start_date\n\`\`\`\n${head}## Audience\n\`\`\`json\n{}\n\`\`\`\n## JIRA\n### URL\nx\n`
+    );
+    expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);
+    expect(template.audience).toBe('{}');
+    expect(template.custom_fields).toEqual({ URL: 'x' });
+  });
+
+  it('is a custom section when no time is recognisable', () => {
+    for (const time of ['Next quarter', '2020-01-01', 'to be decided']) {
+      const template = parseExperimentMarkdown(`## Timeline\n### Start\ntime: ${time}\n`);
+      expect(template.custom_fields).toEqual({ Start: `time: ${time}` });
+      expect(template).not.toHaveProperty('parse_warnings');
+    }
+  });
+
+  it('keeps a custom section named Timeline next to it', () => {
+    const template = parseExperimentMarkdown(
+      '## Timeline\n### Start\nNext quarter\n## Timeline\n### create\ntime: start_date\n'
+    );
+    expect(template.custom_fields).toEqual({ Start: 'Next quarter' });
+  });
 });
