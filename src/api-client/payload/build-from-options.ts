@@ -170,6 +170,14 @@ export async function buildPayloadFromOptions(
     );
   }
 
+  const participation = parseHoldoutParticipation(input.holdoutParticipation ?? []);
+  const holdoutIds = await resolveHoldoutIds(participation, async (search) => {
+    if (!client) {
+      throw new Error(`Holdout "${search}" needs an API client to resolve its name; use its ID`);
+    }
+    return client.searchHoldouts(search);
+  });
+
   if (client) {
     if (input.secondaryMetrics || input.guardrailMetrics || input.exploratoryMetrics) {
       const allNames = [
@@ -208,12 +216,6 @@ export async function buildPayloadFromOptions(
       });
     }
 
-    const participation = parseHoldoutParticipation(input.holdoutParticipation ?? []);
-    const holdoutIds = await resolveHoldoutIds(participation, (search) =>
-      client.searchHoldouts(search)
-    );
-    applyHoldoutParticipation(data, participation, holdoutIds);
-
     const customFields = await client.listCustomSectionFields();
     const expType = (input.type || 'test') as string;
     const relevantFields = customFields.filter(
@@ -238,5 +240,6 @@ export async function buildPayloadFromOptions(
     }
   }
 
+  applyHoldoutParticipation(data, participation, holdoutIds);
   return data;
 }

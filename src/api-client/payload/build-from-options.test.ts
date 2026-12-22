@@ -179,6 +179,17 @@ describe('buildPayloadFromOptions', () => {
     ]);
   });
 
+  it('keeps holdout participation by ID without a client and rejects names', async () => {
+    const build = (ref: string) =>
+      buildPayloadFromOptions({ name: 'x', type: 'test', holdoutParticipation: [ref] });
+    expect((await build('30:out')).holdout_participation).toEqual([
+      { holdout_experiment_id: 30, mode: 'out' },
+    ]);
+    await expect(build('Global:out')).rejects.toThrow(
+      'Holdout "Global" needs an API client to resolve its name; use its ID'
+    );
+  });
+
   it('keeps --variant-config for holdout arms when --variants is omitted', async () => {
     const data = await buildPayloadFromOptions({
       name: 'ho',
