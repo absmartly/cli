@@ -51,16 +51,16 @@ export function sectionTitle(line: string): string | undefined {
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
- * Marks closed fenced code blocks, delimiters included. An explicit section
- * opener owns its closing fence: an earlier opener that this fence could close
- * is a stray one and cannot look past it; a longer opener can. Bare headings
- * alone do not break a code block.
+ * Numbers closed fenced code blocks from 1, delimiters included; other lines
+ * are 0. An explicit section opener owns its closing fence: an earlier opener
+ * no longer than it is a stray one and cannot look past it; a longer opener
+ * can. Bare headings alone do not break a code block.
  */
 export function fencedLines(
   lines: string[],
   isSectionFence?: (line: string, previousNonblank: string) => boolean
-): boolean[] {
-  const fenced = new Array<boolean>(lines.length).fill(false);
+): number[] {
+  const fenced = new Array<number>(lines.length).fill(0);
   let previousNonblank = '';
   const delimiters = lines.map((line) => {
     const text = line.trimEnd();
@@ -82,34 +82,32 @@ export function fencedLines(
 
   // closable[char][n]: a fence of length n opened here would find its close.
   // Two passes avoid searching ahead per opener, and each update costs no more
-  // than the length of a closing line.
+  // than the length of its line.
   const canClose = new Array<boolean>(lines.length).fill(false);
   const closable: Record<'`' | '~', boolean[]> = { '`': [], '~': [] };
-  const nearestClose = { '`': 0, '~': 0 };
   for (let i = lines.length - 1; i >= 0; i--) {
     const delimiter = delimiters[i];
     if (!delimiter) continue;
     const { char, length, closes, startsSection } = delimiter;
     canClose[i] = closable[char][length] ?? false;
     if (startsSection && canClose[i]) {
-      for (let n = 0; n <= nearestClose[char]; n++) closable[char][n] = false;
-      nearestClose[char] = 0;
+      for (let n = 0; n <= length; n++) closable[char][n] = false;
     }
     if (closes) {
       for (let n = 0; n <= length; n++) closable[char][n] = true;
-      nearestClose[char] = length;
     }
   }
 
   let open: { char: string; length: number } | undefined;
+  let block = 0;
   for (const [i, delimiter] of delimiters.entries()) {
     if (open) {
-      fenced[i] = true;
+      fenced[i] = block;
       if (delimiter?.closes && delimiter.char === open.char && delimiter.length >= open.length)
         open = undefined;
     } else if (delimiter && canClose[i]) {
       open = delimiter;
-      fenced[i] = true;
+      fenced[i] = ++block;
     }
   }
   return fenced;
@@ -140,6 +138,14 @@ function actionOf(line: string): TimelineAction | undefined {
     : undefined;
 }
 
+/** Key and value of an entry metadata line, or undefined for any other line. */
+function metadataOf(line: string): { key: string; value: string } | undefined {
+  if (INDENTED_CODE.test(line)) return undefined;
+  const match = METADATA_LINE.exec(line.trim());
+  const key = match?.[1]?.toLowerCase();
+  return key && METADATA_KEYS.has(key) ? { key, value: match![2]!.trim() } : undefined;
+}
+
 function parseEntry(action: TimelineAction, lines: string[], position: number): TimelineEntry {
   const label = `timeline entry ${position} (${action})`;
   const meta: Record<string, string> = {};
@@ -152,10 +158,9 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
       if (Object.keys(meta).length === 0) continue;
       break;
     }
-    const match = METADATA_LINE.exec(line.trim());
-    const key = match?.[1]?.toLowerCase();
-    if (!match || !key || !METADATA_KEYS.has(key)) break;
-    meta[key] = match[2]!.trim();
+    const metadata = metadataOf(line);
+    if (!metadata) break;
+    meta[metadata.key] = metadata.value;
   }
   while (index < lines.length && lines[index]!.trim() === '') index++;
   const text = lines.slice(index).join('\n');
@@ -198,7 +203,7 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
  * Parses the body of a `## Timeline` section: `### <action>` entries, each
  * with leading `key: value` metadata and free markdown note text.
  */
-export function parseTimeline(content: string, fenced?: boolean[]): TimelineEntry[] {
+export function parseTimeline(content: string, fenced?: number[]): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let current: { action: TimelineAction; lines: string[] } | undefined;
   const flush = () => {
@@ -233,9 +238,9 @@ function metadataKeysAt(lines: string[], from: number): Set<string> {
   let index = from;
   while (index < lines.length && lines[index]!.trim() === '') index++;
   for (; index < lines.length; index++) {
-    const key = METADATA_LINE.exec(lines[index]!.trim())?.[1]?.toLowerCase();
-    if (!key || !METADATA_KEYS.has(key)) break;
-    keys.add(key);
+    const metadata = metadataOf(lines[index]!);
+    if (!metadata) break;
+    keys.add(metadata.key);
   }
   return keys;
 }
@@ -248,7 +253,7 @@ function timelineEntryBetween(
   lines: string[],
   from: number,
   to: number,
-  fenced: boolean[]
+  fenced: number[]
 ): boolean {
   for (let index = from; index < to; index++) {
     if (!fenced[index] && actionOf(lines[index]!) && metadataKeysAt(lines, index + 1).size > 0)
@@ -268,7 +273,7 @@ export function looksLikeTimeline(
   lines: string[],
   from: number,
   to: number,
-  fenced: boolean[],
+  fenced: number[],
   forImport: boolean
 ): boolean {
   let first = from;

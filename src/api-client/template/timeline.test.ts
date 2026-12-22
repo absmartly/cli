@@ -384,6 +384,16 @@ time: 2024-03-03T09:00:00Z
     expect(template.audience).toBe('{"operator":"and","filters":[]}');
   });
 
+  it('can quote the start of an Audience JSON block in a longer fence', () => {
+    const example = '````markdown\n## Audience\n```json\n````';
+    const template = parseExperimentMarkdown(
+      `## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\n${example}\n`
+    );
+    expect(template.timeline).toEqual([
+      { action: 'comment', time: '2020-01-02T09:00:00Z', note: example },
+    ]);
+  });
+
   it('does not warn about section titles inside fenced code', () => {
     const entries = parseTimeline(`
 ### comment
@@ -407,15 +417,9 @@ time: 2024-03-03T09:00:00Z
     expect(entries.map((e) => e.action)).toEqual(['comment', 'stop']);
   });
 
-  it('marks only closed fences', () => {
-    expect(fencedLines(['a', '```js', '### stop', '```', 'b', '~~~', 'c'])).toEqual([
-      false,
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
+  it('numbers only closed fences', () => {
+    expect(fencedLines(['a', '```js', '### stop', '```', '~~~', '~~~', 'b', '~~~'])).toEqual([
+      0, 1, 1, 1, 2, 2, 0, 0,
     ]);
   });
 });
@@ -464,6 +468,16 @@ describe('indented code inside timeline notes', () => {
       { action: 'start', time: '2020-01-04T09:00:00Z' },
     ]);
   });
+
+  it.each(['time: 2020-01-03T09:00:00Z', 'reason: testing'])(
+    'keeps an action heading with only an indented "%s" example in the note',
+    (metadata) => {
+      const note = `### Stop\n\n    ${metadata}`;
+      expect(parseTimeline(`### comment\ntime: 2020-01-02T09:00:00Z\n${note}\n`)).toEqual([
+        { action: 'comment', time: '2020-01-02T09:00:00Z', note },
+      ]);
+    }
+  );
 
   it('keeps an indented section heading in the note', () => {
     const template = parseExperimentMarkdown(

@@ -456,6 +456,15 @@ describe('fenced examples in sections', () => {
     expect(result.variants!.map((v) => v.name)).toEqual(['a', 'b']);
   });
 
+  it.each(['\n', ''])('reads other fences next to a quoted example (gap %j)', (gap) => {
+    const fences = `\`\`\`yaml\nname: real\n\`\`\`\n${gap}${example}`;
+    const result = parseExperimentMarkdown(
+      `## Basic Info\n${fences}## Variants\n### variant_0\n${fences}### variant_1\nname: b\n`
+    );
+    expect(result.name).toBe('real');
+    expect(result.variants!.map((v) => v.name)).toEqual(['real', 'b']);
+  });
+
   it('still reads fields written inside a fence without headings', () => {
     const result = parseExperimentMarkdown(
       '## Basic Info\n```yaml\nname: exp\n```\n## Variants\n### variant_0\n```\nname: a\n```\n'

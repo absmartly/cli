@@ -34,12 +34,12 @@ const isAudienceFence = (line: string, previousNonblank: string) =>
 // Lines marked in `fenced` (see fencedLines) are text, not headings. Titles this
 // parser knows may be indented, as in Markdown; a custom title must start the
 // line, so indented `## ` text in a field value stays there.
-const isHeading = (lines: string[], fenced: boolean[], i: number) =>
+const isHeading = (lines: string[], fenced: number[], i: number) =>
   !fenced[i] &&
   (lines[i]!.startsWith('## ') || isKnownSection(lines[i]!) || isTimelineHeading(lines[i]!));
 
 /** Index of the next `## ` heading at or after `from` (or lines.length). */
-function nextHeading(lines: string[], fenced: boolean[], from: number): number {
+function nextHeading(lines: string[], fenced: number[], from: number): number {
   let index = from;
   while (index < lines.length && !isHeading(lines, fenced, index)) index++;
   return index;
@@ -233,7 +233,7 @@ export function parseExperimentMarkdown(
 /** Rejects or, when the notes are ignored, warns about template sections in timeline notes. */
 function checkSectionsAfterTimeline(
   lines: string[],
-  fenced: boolean[],
+  fenced: number[],
   from: number,
   options: ParseTemplateOptions
 ): void {
@@ -256,21 +256,31 @@ function checkSectionsAfterTimeline(
 
 const KNOWN_BODY_SECTION_NAMES = new Set(['Variants', 'Audience']);
 
-// Within one section or variant, such a line can only be fenced or indented text.
-const QUOTED_HEADING = /^ {0,3}##/m;
+const QUOTED_HEADING = /^ {0,3}##/;
 
+/** A section's text and copies with parts blanked out; offsets are the same in all. */
 interface SectionText {
   content: string;
-  /** `content` with fenced code blanked out; offsets are the same in both. */
+  /** Without fenced code. */
   unfenced: string;
+  /** Without the fences that hold headings: those are quoted examples, not fields. */
+  withoutExamples: string;
 }
 
-function sectionText(lines: string[], fenced: boolean[], from: number, to: number): SectionText {
-  const body = lines.slice(from, to);
+function sectionText(lines: string[], fenced: number[], from: number, to: number): SectionText {
+  const examples = new Set<number>();
+  for (let i = from; i < to; i++) {
+    if (fenced[i] && QUOTED_HEADING.test(lines[i]!)) examples.add(fenced[i]!);
+  }
+  const text = (isBlanked: (block: number) => boolean) =>
+    lines
+      .slice(from, to)
+      .map((line, i) => (isBlanked(fenced[from + i]!) ? ' '.repeat(line.length) : line))
+      .join('\n') + '\n';
   return {
-    content: body.join('\n') + '\n',
-    unfenced:
-      body.map((line, i) => (fenced[from + i] ? ' '.repeat(line.length) : line)).join('\n') + '\n',
+    content: text(() => false),
+    unfenced: text((block) => block > 0),
+    withoutExamples: text((block) => examples.has(block)),
   };
 }
 
@@ -300,9 +310,8 @@ function applySection(
     return;
   }
 
-  // Fenced text with its own headings is a quoted example, so its keys are not
-  // read. Other fenced keys count, but the ones outside the fence win.
-  if (!QUOTED_HEADING.test(section.content)) applyKeyValues(template, section.content);
+  // Keys in a fence count, but the ones outside win.
+  applyKeyValues(template, section.withoutExamples);
   applyKeyValues(template, section.unfenced);
 }
 
@@ -361,7 +370,7 @@ function parseInlineList(content: string, startOffset: number): string[] {
   return items;
 }
 
-function parseVariants({ content, unfenced }: SectionText): VariantTemplate[] {
+function parseVariants({ content, unfenced, withoutExamples }: SectionText): VariantTemplate[] {
   const variants: VariantTemplate[] = [];
   const variantPattern = /### variant_(\d+)\s*\n([\s\S]*?)(?=###|$)/g;
   let match;
@@ -370,8 +379,8 @@ function parseVariants({ content, unfenced }: SectionText): VariantTemplate[] {
     const variantNumStr = match[1];
     const variantContent = match[2] ?? '';
     const bodyStart = content.indexOf('\n', match.index) + 1;
-    const rawContent = content.slice(bodyStart, match.index + match[0].length);
-    if (!variantNumStr || (!variantContent && !rawContent.trim())) {
+    const bodyEnd = match.index + match[0].length;
+    if (!variantNumStr || (!variantContent && !content.slice(bodyStart, bodyEnd).trim())) {
       continue;
     }
 
@@ -382,7 +391,7 @@ function parseVariants({ content, unfenced }: SectionText): VariantTemplate[] {
     };
 
     // Fenced lines are read as in applySection.
-    if (!QUOTED_HEADING.test(rawContent)) applyVariantLines(variant, rawContent);
+    applyVariantLines(variant, withoutExamples.slice(bodyStart, bodyEnd));
     applyVariantLines(variant, variantContent);
 
     variants.push(variant);
