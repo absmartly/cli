@@ -440,6 +440,25 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
     });
   });
 
+  it.each(['teams', 'users'] as const)(
+    'should not ask for archived %s unless requested',
+    async (route) => {
+      const queries: string[][] = [];
+      server.use(
+        http.get(`${BASE_URL}/${route}`, ({ request }) => {
+          queries.push([...new URL(request.url).searchParams.keys()]);
+          return HttpResponse.json({ [route]: [] });
+        })
+      );
+      const list = (options?: { includeArchived: boolean }) =>
+        route === 'teams' ? client.listTeams(options) : client.listUsers(options);
+      await list();
+      await list({ includeArchived: false });
+      expect(queries).toHaveLength(2);
+      expect(queries.flat().filter((key) => key.includes('archived'))).toEqual([]);
+    }
+  );
+
   describe('users CRUD', () => {
     it('should list users', async () => {
       server.use(
