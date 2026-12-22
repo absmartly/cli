@@ -75,6 +75,8 @@ export async function buildRestartChanges(
 
   if (params.templateContent) {
     const newTemplate = parseExperimentMarkdown(params.templateContent, {
+      // --as-type replaces a type in the file.
+      type: params.asType ? targetType : undefined,
       defaultType: targetType,
     });
     const result = await buildPayloadFromTemplate(client, newTemplate, targetType);

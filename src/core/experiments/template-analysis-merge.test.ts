@@ -254,6 +254,21 @@ describe('restart with --as-type', () => {
     });
   });
 
+  it('uses the target type over a type in the file', async () => {
+    const changes = await restart({
+      defaultType: 'test',
+      asType: 'feature',
+      templateContent:
+        '---\nname: exp\ntype: test\nprimary_metric: 5\n---\n## Description\n### Hypothesis\nMine\n',
+    });
+    expect(changes).toMatchObject({
+      type: 'feature',
+      primary_metric: { metric_id: null },
+      custom_section_field_values: { 2: { type: 'text', value: 'Mine' } },
+    });
+    expect(changes.custom_section_field_values).not.toHaveProperty('1');
+  });
+
   it.each([
     ['experiment', 1],
     ['feature', 2],
