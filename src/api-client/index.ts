@@ -1,5 +1,5 @@
 export type { HttpClient, HttpRequestConfig, HttpResponse } from './http-client.js';
-export { APIError } from './http-client.js';
+export { APIError, DryRunError } from './http-client.js';
 
 export { APIClient, createAPIClient } from './api-client.js';
 

@@ -28,6 +28,7 @@ export const importCommand = new Command('import')
       const timestampsOverride =
         options.timestamps === undefined ? undefined : parseTimestampsOverride(options.timestamps);
       const template = parseExperimentFile(options.fromFile, {
+        forImport: true,
         ignoreTimeline: timestampsOverride !== undefined,
         defaultType: getDefaultType(),
       });
@@ -45,6 +46,8 @@ export const importCommand = new Command('import')
           `Dry run: ${request.pendingScreenshots.length} variant screenshot(s) would be uploaded before the import`
         );
       }
+      // The dry-run client prints this request and blocks it.
+      if (globalOptions.dryRun) await client.importExperiment(request.body);
       const { data } = await importExperiment(client, request, globalOptions.dryRun);
       printResult(globalOptions, {
         id: data.id,

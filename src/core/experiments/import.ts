@@ -1,4 +1,5 @@
 import type { APIClient } from '../../api-client/api-client.js';
+import { DryRunError } from '../../api-client/http-client.js';
 import {
   buildPayloadFromTemplate,
   MAX_TEMPLATE_SEARCHES,
@@ -118,20 +119,24 @@ export async function buildImportRequest(client: APIClient, params: ImportExperi
   };
 }
 
+/**
+ * Uploads the pending screenshots and sends the import. With `dryRun` it makes
+ * no request and throws DryRunError, as a dry-run client does for any write;
+ * `request.body` is the preview.
+ */
 export async function importExperiment(
   client: APIClient,
   { body, pendingScreenshots }: Awaited<ReturnType<typeof buildImportRequest>>,
   dryRun = false
 ) {
+  if (dryRun) throw new DryRunError('POST', '/experiments/import');
   const references = [...(body.variant_screenshots as unknown[])];
-  if (!dryRun) {
-    for (const { file, ...screenshot } of pendingScreenshots) {
-      const uploaded = await client.uploadFile('variant_screenshots', file);
-      if (!Number.isSafeInteger(uploaded.id) || uploaded.id < 1) {
-        throw new Error('Screenshot upload response is missing a valid file ID');
-      }
-      references.push({ ...screenshot, screenshot_file_upload_id: uploaded.id });
+  for (const { file, ...screenshot } of pendingScreenshots) {
+    const uploaded = await client.uploadFile('variant_screenshots', file);
+    if (!Number.isSafeInteger(uploaded.id) || uploaded.id < 1) {
+      throw new Error('Screenshot upload response is missing a valid file ID');
     }
+    references.push({ ...screenshot, screenshot_file_upload_id: uploaded.id });
   }
   const raw = await client.importExperiment({ ...body, variant_screenshots: references });
   const { id, name, state, iteration } = raw.experiment;

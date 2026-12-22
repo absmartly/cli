@@ -102,4 +102,48 @@ describe.skipIf(isLiveMode)('experiments import API errors', () => {
     expect(output).toContain('importExperiment failed: Experiment import is disabled');
     expect(processExitSpy).toHaveBeenCalledWith(1);
   });
+
+  it('rejects a stop without a time before sending any request', async () => {
+    let requests = 0;
+    server.use(
+      http.all(`${TEST_BASE_URL}/*`, () => {
+        requests++;
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    writeFileSync(
+      tmpFile,
+      `${TEMPLATE}\n### start\ntime: 2020-01-02T09:00:00Z\n\n### stop\nreason: testing\n`
+    );
+    expect(await runImport()).toContain('timeline entry 3 (stop): time is required');
+    expect(requests).toBe(0);
+  });
+
+  it('prints the import request under --dry-run without sending any write', async () => {
+    respondToImport(200, { ok: true });
+    let writes = 0;
+    server.use(
+      http.post(`${TEST_BASE_URL}/*`, () => {
+        writes++;
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    writeFileSync(
+      tmpFile,
+      `${TEMPLATE}\n## Variants\n### variant_0\nscreenshot: data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\n`
+    );
+    vi.mocked(getAPIClientFromOptions).mockResolvedValue(
+      createAPIClient(TEST_BASE_URL, TEST_API_KEY, { dryRun: true, showRequest: true }) as never
+    );
+    vi.mocked(getGlobalOptions).mockReturnValue({ output: 'table', dryRun: true } as never);
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await importCommand.parseAsync(['node', 'test', '--from-file', tmpFile]);
+    const output = stderrSpy.mock.calls.flat().join('\n');
+    stderrSpy.mockRestore();
+    expect(output).toContain('/experiments/import');
+    expect(output).toContain('"history"');
+    expect(output).toContain('2020-01-01T09:00:00.000Z');
+    expect(writes).toBe(0);
+    expect(processExitSpy).not.toHaveBeenCalled();
+  });
 });
