@@ -579,8 +579,9 @@ export async function buildExperimentPayload(
     for (const teamRef of template.teams) {
       // YAML reads an unquoted ID as a number.
       const teamName = String(teamRef);
+      // An ID wins over a team whose name is that number, as in resolveByName.
       const team =
-        teamByName.get(teamName.toLowerCase()) ?? teamById.get(numericRef(teamName) ?? NaN);
+        teamById.get(numericRef(teamName) ?? NaN) ?? teamByName.get(teamName.toLowerCase());
       if (team) {
         resolvedTeams.push({ team_id: team.id });
       } else {

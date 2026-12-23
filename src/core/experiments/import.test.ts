@@ -224,6 +224,22 @@ describe('archived records in an import', () => {
     expect(warnings).toEqual([]);
   });
 
+  it.each(['7', '"7"'])('selects team ID %s over a different team with that name', async (ref) => {
+    const { client, mock } = stub();
+    const listTeams = vi.fn(
+      catalogue([
+        { id: 9, name: '7' },
+        { id: 7, name: 'Growth', archived: true },
+        { id: 8, name: 'Growth' },
+      ])
+    );
+    Object.assign(mock, { listTeams });
+    const teamsFor = async (value: string) =>
+      (await buildImportRequest(client, { template: history(`teams: [${value}]\n`) })).body.teams;
+    expect(await teamsFor(ref)).toEqual([{ team_id: 7 }]);
+    expect(await teamsFor('Growth')).toEqual([{ team_id: 8 }]);
+  });
+
   it('prefers an active timeline user over a deactivated one with the same name', async () => {
     const { client, mock } = stub();
     mock.listUsers.mockResolvedValue([
