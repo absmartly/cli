@@ -422,17 +422,21 @@ time: 2024-03-03T09:00:00Z
     expect(entries.map((e) => e.action)).toEqual(['comment', 'stop']);
   });
 
-  it('numbers closed fences, and doubts those before a stray one', () => {
-    const block = ['```js', 'x', '```'];
-    expect(fencedLines(['a', ...block, '~~~', '~~~', 'b'])).toEqual({
-      clear: [0, 1, 1, 1, 2, 2, 0],
-      unclear: Array(7).fill(false),
+  it('numbers closed fences, and doubts those a stray fence may have shifted', () => {
+    const block = ['```', 'x', '```'];
+    const closed = { blocks: [0, 2, 2, 2, 5, 5, 0], doubt: 7 };
+    expect(fencedLines(['a', ...block, '~~~', '~~~', 'b'])).toEqual(closed);
+    expect(fencedLines(['a', ...block, '~~~', '~~~~', 'b'])).toEqual(closed);
+    for (const later of [['```'], ['```', '```js', '```']])
+      expect(fencedLines([...block, ...later])).toEqual({
+        blocks: Array(3 + later.length).fill(0),
+        doubt: 0,
+      });
+    // Only an opening fence can have a language, so the blocks before it are right.
+    expect(fencedLines([...block, '```js', 'x', '```', '```'])).toEqual({
+      blocks: [1, 1, 1, 4, 4, 4, 0],
+      doubt: 6,
     });
-    for (const later of [['```'], ['```', '```js', '```']]) {
-      const { clear, unclear } = fencedLines([...block, ...later]);
-      expect(clear.every((n) => n === 0)).toBe(true);
-      expect(unclear.slice(0, 3)).toEqual([true, true, true]);
-    }
   });
 });
 
