@@ -1,4 +1,5 @@
 import type { ExperimentTemplate } from './parser.js';
+import { dropBlankFields } from './blank-fields.js';
 import { analysisTypeResetFields } from '../payload/analysis.js';
 import { DEFAULT_ANALYSIS_TYPE } from '../payload/defaults.js';
 
@@ -23,8 +24,9 @@ function dropReplacedAnalysisSettings(
 
 export function mergeTemplateOverrides(
   base: ExperimentTemplate,
-  overrides: ExperimentTemplate
+  file: ExperimentTemplate
 ): ExperimentTemplate {
+  const overrides = dropBlankFields(file);
   const merged = { ...base } as Record<string, unknown>;
   dropReplacedAnalysisSettings(merged, overrides);
   // The base split only fits the same number of variants.
@@ -32,7 +34,7 @@ export function mergeTemplateOverrides(
   if (variantCount && String(base.percentages ?? '').split('/').length !== variantCount)
     delete merged.percentages;
   for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined || value === '') continue;
+    if (value === undefined) continue;
     if (Array.isArray(value) && value.length === 0) continue;
     if (
       typeof value === 'object' &&

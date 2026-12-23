@@ -22,6 +22,24 @@ const baseContext: ResolverContext = {
 };
 
 describe('buildExperimentPayload', () => {
+  it('treats blank analysis settings as not set', async () => {
+    const blank = {
+      name: 'exp',
+      analysis_type: 'group_sequential',
+      minimum_detectable_effect: '5',
+      group_sequential_max_duration_interval: ' ',
+      required_alpha: '\t',
+    } as ExperimentTemplate;
+    const { payload } = await buildExperimentPayload(blank, baseContext);
+    const { payload: unset } = await buildExperimentPayload(
+      { name: 'exp', analysis_type: 'group_sequential', minimum_detectable_effect: '5' },
+      baseContext
+    );
+    expect(payload).toEqual(unset);
+    expect(payload.minimum_detectable_effect).toBe('5');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
   it('should build minimal payload with defaults', async () => {
     const template: ExperimentTemplate = { name: 'my_exp' };
     const { payload } = await buildExperimentPayload(template, baseContext);

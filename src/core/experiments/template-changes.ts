@@ -1,6 +1,7 @@
 import type { APIClient } from '../../api-client/api-client.js';
 import type { ExperimentId } from '../../lib/api/branded-types.js';
 import type { ExperimentTemplate } from '../../api-client/template/parser.js';
+import { dropBlankFields } from '../../api-client/template/blank-fields.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import type { BuildPayloadResult } from '../../api-client/payload/builder.js';
 import { GROUP_SEQUENTIAL_FIELDS } from '../../api-client/payload/analysis.js';
@@ -26,10 +27,11 @@ const DEFAULTED_FIELDS = [
 export async function buildTemplateChanges(
   client: APIClient,
   experimentId: ExperimentId,
-  template: ExperimentTemplate,
+  input: ExperimentTemplate,
   defaultType: string,
   requestedAnalysisType?: string
 ): Promise<BuildPayloadResult> {
+  const template = dropBlankFields(input);
   // Features have no analysis settings.
   if ((template.type ?? defaultType) === 'feature')
     return buildPayloadFromTemplate(client, template, defaultType);

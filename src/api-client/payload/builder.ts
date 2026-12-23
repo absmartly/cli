@@ -3,6 +3,7 @@ import {
   type ExperimentTemplate,
   type VariantTemplate,
 } from '../template/parser.js';
+import { dropBlankFields } from '../template/blank-fields.js';
 import { timelineSectionWarnings } from '../template/timeline.js';
 import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
 import { createNameResolver, numericRef, resolveByName, type ResolverContext } from './resolver.js';
@@ -407,11 +408,12 @@ export interface BuildPayloadResult {
 }
 
 export async function buildExperimentPayload(
-  template: ExperimentTemplate,
+  input: ExperimentTemplate,
   context: ResolverContext,
   defaultType = 'test',
   options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
+  const template = dropBlankFields(input);
   const warnings: string[] = [...(template.parse_warnings ?? [])];
 
   const importOnly: readonly string[] = IMPORT_ONLY_TEMPLATE_KEYS;

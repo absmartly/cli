@@ -1,4 +1,5 @@
 import type { ExperimentTemplate } from './parser.js';
+import { dropBlankFields } from './blank-fields.js';
 import type { APIClient } from '../api-client.js';
 import {
   buildExperimentPayload,
@@ -30,10 +31,11 @@ function preferActiveNames<T extends { id: number; name: string; archived?: bool
 
 export async function buildPayloadFromTemplate(
   client: APIClient,
-  template: ExperimentTemplate,
+  input: ExperimentTemplate,
   defaultType = 'test',
   options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
+  const template = dropBlankFields(input);
   const metricNames = [
     template.primary_metric,
     ...(template.secondary_metrics ?? []),

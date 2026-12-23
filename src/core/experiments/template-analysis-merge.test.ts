@@ -188,6 +188,22 @@ describe.each([
     }
   );
 
+  it.each([
+    'group_sequential_max_duration_interval',
+    'group_sequential_futility_type',
+    'minimum_detectable_effect',
+    'analysis_type',
+    'required_alpha',
+    'required_power',
+    'baseline_participants',
+    'secondary_metric_analysis_type',
+    'baseline_primary_metric_mean',
+  ])('treats a blank %s as not set', async (field) => {
+    const unset = await changesFor('');
+    for (const blank of ['""', '" "', '"\\t"', ''])
+      expect(await changesFor(`${field}: ${blank}\n`)).toEqual(unset);
+  });
+
   it('sends the defaults that nothing is stored for', async () => {
     const changes = await changesFor('', '');
     expect(changes).toMatchObject({
@@ -254,6 +270,20 @@ describe('clone overrides', () => {
       percentages: '5/95',
       variants: [{ name: 'out' }, { name: 'rest' }],
     });
+  });
+
+  it('treats blank values as not set', async () => {
+    const source = {
+      percentages: '30/70',
+      analysis_type: 'group_sequential',
+      minimum_detectable_effect: '5',
+    };
+    const payload = await clone(
+      source,
+      'percentages: " "\nanalysis_type: " "\ngroup_sequential_max_duration_interval: " "'
+    );
+    expect(payload).toEqual(await clone(source, 'state: created'));
+    expect(payload.minimum_detectable_effect).toBe(5);
   });
 
   it('uses a split the file sets, even the default one', async () => {
