@@ -7,8 +7,10 @@ import {
   matchVariantKeyValue,
 } from './scan.js';
 import {
+  fenceChar,
   fencedLines,
   hasTimedEntry,
+  isActionHeading,
   isReplacedTimeline,
   looksLikeTimeline,
   opensCode,
@@ -16,10 +18,10 @@ import {
   possibleBlocks,
   sectionTitle,
   splitsEntry,
-  startsAnyEntry,
   startsEntry,
   startsTimedEntry,
   type Blocks,
+  type Fences,
   type TimelineEntry,
 } from './timeline.js';
 
@@ -216,7 +218,10 @@ export function parseExperimentMarkdown(
     (base as Record<string, unknown>)[key] = value;
   }
 
-  const { template, warnings } = readBody(base, markdownContent.split('\n'), options);
+  // Errors give line numbers in the file, frontmatter included.
+  const before = content.slice(0, content.length - markdownContent.length);
+  const firstLine = before.split('\n').length;
+  const { template, warnings } = readBody(base, markdownContent.split('\n'), firstLine, options);
   if (options.forImport) {
     options.warnings?.push(...warnings);
     if (options.ignoreTimeline) delete template.timeline;
@@ -252,7 +257,12 @@ interface Body {
  * doubt, every way to read them must give the same variants, audience and
  * import timeline; otherwise the file is rejected.
  */
-function readBody(base: ExperimentTemplate, lines: string[], options: ParseTemplateOptions): Body {
+function readBody(
+  base: ExperimentTemplate,
+  lines: string[],
+  firstLine: number,
+  options: ParseTemplateOptions
+): Body {
   let fences = fencedLines(lines);
   for (const section of bodySections(lines, fences.blocks)) {
     if (!isTimeline(lines, fences.blocks, section, options)) continue;
@@ -262,6 +272,7 @@ function readBody(base: ExperimentTemplate, lines: string[], options: ParseTempl
   const { doubt } = fences;
   const [blocks, ...others] = possibleBlocks(lines, fences);
   if (others.length === 0) return readSections(base, lines, blocks!, options);
+  const where = whereUnclear(lines, fences, firstLine);
 
   let body: Body | undefined;
   let problem: unknown;
@@ -278,7 +289,9 @@ function readBody(base: ExperimentTemplate, lines: string[], options: ParseTempl
   };
   const expected = important(blocks!);
   if (!others.every((other) => important(other) === expected)) {
-    throw unclearError(lines, doubt, options) ?? problem ?? new Error(UNCLEAR_FENCES);
+    throw (
+      unclearError(lines, doubt, where, options) ?? problem ?? new Error(UNCLEAR_FENCES + where)
+    );
   }
   if (!body) throw problem;
 
@@ -288,7 +301,7 @@ function readBody(base: ExperimentTemplate, lines: string[], options: ParseTempl
   );
   if (isInAudience && template.audience !== base.audience && !isJson(template.audience)) {
     throw new Error(
-      'The ## Audience block is not valid JSON, and a stray code fence makes it unclear; close the stray fence'
+      'The ## Audience block is not valid JSON, and a stray code fence makes it unclear' + where
     );
   }
   const quoted = readSections(base, lines, others[0]!, options).template;
@@ -308,7 +321,36 @@ function readBody(base: ExperimentTemplate, lines: string[], options: ParseTempl
 }
 
 const UNCLEAR_FENCES =
-  'A stray code fence makes it unclear which variants, audience or timeline entries are examples; close it';
+  'A stray code fence makes it unclear which variants, audience or timeline entries are examples';
+
+/**
+ * Where the fences stop pairing up clearly, as file line numbers, and how to
+ * fix it, without suggesting a fence character the fences in doubt already use.
+ */
+function whereUnclear(
+  lines: string[],
+  { doubt, cause, partner }: Fences,
+  firstLine: number
+): string {
+  const at = (index: number) => `line ${firstLine + index}`;
+  const chars = new Set<string | undefined>();
+  // An unclosed fence quotes the rest of the file.
+  const last = cause === doubt ? lines.length - 1 : Math.max(cause, partner ?? doubt);
+  for (let index = doubt; index <= last; index++) chars.add(fenceChar(lines[index]!));
+  const quote = chars.has('~')
+    ? chars.has('`')
+      ? 'a longer fence than the ones inside it'
+      : 'a ``` fence'
+    : 'a ~~~ fence';
+  const where =
+    cause === doubt
+      ? `the code fence at ${at(doubt)} is never closed`
+      : partner === undefined
+        ? `the code fences at ${at(doubt)} and ${at(cause)} do not pair up, so one of them is stray`
+        : `the code fence at ${at(doubt)} pairs with ${at(partner)}, but the one at ${at(cause)} ` +
+          'does not pair up, so one of them is stray';
+  return `: ${where}. Close or remove the stray fence, or quote the example with ${quote}`;
+}
 
 function isJson(text: string | undefined): boolean {
   try {
@@ -323,6 +365,7 @@ function isJson(text: string | undefined): boolean {
 function unclearError(
   lines: string[],
   doubt: number,
+  where: string,
   options: ParseTemplateOptions
 ): Error | undefined {
   const timelineAt = options.forImport
@@ -336,10 +379,9 @@ function unclearError(
     const isEntry = inTimeline && !options.ignoreTimeline && startsEntry(lines, index);
     if (!isSection && !isEntry && !/^### variant_\d+\s*$/.test(line)) continue;
     return new Error(
-      `"${line.trim()}" ${inTimeline ? `after ## ${TIMELINE_SECTION} ` : ''}is in an unclear code block; ` +
-        'close the stray fence, ' +
-        (inTimeline && isSection ? `move the section above ## ${TIMELINE_SECTION}, ` : '') +
-        'or quote it with a longer or ~~~ fence'
+      `"${line.trim()}" ${inTimeline ? `after ## ${TIMELINE_SECTION} ` : ''}is in an unclear code block` +
+        where +
+        (inTimeline && isSection ? `, or move the section above ## ${TIMELINE_SECTION}` : '')
     );
   }
   return undefined;
@@ -501,7 +543,16 @@ function applySection(
   if (text.unfenced.includes('###')) {
     const isSkipped = (name: string, value: string) => {
       const entry = [`### ${name}`, ...value.split('\n')];
-      if (at === timelineAt) return startsAnyEntry(entry, 0);
+      if (at === timelineAt) {
+        // Every action is an entry here, whatever follows it (e.g. a stray fence).
+        if (!isActionHeading(entry[0]!)) return false;
+        if (!startsTimedEntry(entry, 0)) {
+          warnings.push(
+            `"### ${name}" in the ignored ## ${TIMELINE_SECTION} is read as a timeline entry, not a custom field`
+          );
+        }
+        return true;
+      }
       if (!isAfterTimeline || !startsTimedEntry(entry, 0)) return false;
       warnings.push(
         `"### ${name}" in "## ${title}" after ## ${TIMELINE_SECTION} looks like a timeline entry and is ignored`

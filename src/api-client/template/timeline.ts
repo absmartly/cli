@@ -76,6 +76,11 @@ function delimiterOf(line: string): Delimiter | undefined {
   };
 }
 
+/** The fence character of a code fence line, or undefined for any other line. */
+export function fenceChar(line: string): '`' | '~' | undefined {
+  return delimiterOf(line)?.char;
+}
+
 /** True when a fenced block that starts at this line holds code, not quoted Markdown. */
 export function opensCode(line: string): boolean {
   return delimiterOf(line)?.isCode ?? false;
@@ -96,9 +101,14 @@ export type Blocks = number[];
  * `doubt` is then the first fence that may be the stray one: the pairs before
  * the last fence that can only be an opening one are right.
  */
-function pairFences(lines: string[], from = 0): { blocks: Blocks; doubt: number } {
+function pairFences(lines: string[], from = 0): Pairing {
   const blocks = new Array<number>(lines.length).fill(0);
+  const closers = new Map<number, number>();
   let doubt = lines.length;
+  let cause = lines.length;
+  const suspect = (at: number, line: number) => {
+    if (at < doubt) [doubt, cause] = [at, line];
+  };
   const suspects: { '`'?: number | undefined; '~'?: number | undefined } = {};
   let open: (Delimiter & { from: number }) | undefined;
   // The block that would be open if the fence that opened `open` were not there.
@@ -115,20 +125,26 @@ function pairFences(lines: string[], from = 0): { blocks: Blocks; doubt: number 
       else suspects[delimiter.char] ??= i;
     } else if (closes(delimiter, open)) {
       if (inner && open.isBare && closes(delimiter, inner))
-        doubt = Math.min(doubt, suspects[open.char] ?? open.from);
+        suspect(suspects[open.char] ?? open.from, i);
       if (open.isCode) suspects[open.char] = undefined;
       if (inner && inner.char !== open.char) suspects[inner.char] ??= open.from;
+      closers.set(open.from, i);
       open = undefined;
     } else if (delimiter.char === open.char && delimiter.length >= open.length) {
-      doubt = Math.min(doubt, suspects[open.char] ?? open.from);
+      suspect(suspects[open.char] ?? open.from, i);
     } else if (!inner) {
       inner = delimiter;
     } else if (closes(delimiter, inner)) {
       inner = undefined;
     }
   }
-  if (open) doubt = Math.min(doubt, suspects[open.char] ?? open.from);
-  return { blocks, doubt };
+  if (open) suspect(suspects[open.char] ?? open.from, open.from);
+  return { blocks, doubt, cause, closers };
+}
+
+interface Pairing extends Fences {
+  /** Line of the closing fence of each block, by the line of its opening one. */
+  closers: Map<number, number>;
 }
 
 export interface Fences {
@@ -136,6 +152,13 @@ export interface Fences {
   blocks: Blocks;
   /** First line that a stray fence puts in doubt, up to the end; the line count if none does. */
   doubt: number;
+  /**
+   * The fence that shows the pairs are shifted: one that is never closed, or
+   * opens or closes a block where it cannot. The line count if none does.
+   */
+  cause: number;
+  /** Line of the fence that the fence at `doubt` pairs with, if any. */
+  partner?: number | undefined;
 }
 
 /**
@@ -145,9 +168,9 @@ export interface Fences {
 export function fencedLines(lines: string[], splitAt = 0): Fences {
   const before = pairFences(lines.slice(0, splitAt));
   const after = pairFences(lines, splitAt);
-  const doubt = before.doubt < splitAt ? before.doubt : after.doubt;
+  const { doubt, cause, closers } = before.doubt < splitAt ? before : after;
   const blocks = before.blocks.concat(after.blocks.slice(splitAt)).fill(0, doubt);
-  return { blocks, doubt };
+  return { blocks, doubt, cause, partner: closers.get(doubt) };
 }
 
 /**
@@ -389,11 +412,9 @@ export function isReplacedTimeline(
   return isTimeline;
 }
 
-/** True for an action heading followed by any `key: value` line, known or not. */
-export function startsAnyEntry(lines: string[], index: number): boolean {
-  if (!actionOf(lines[index]!)) return false;
-  const next = lines.slice(index + 1).find((line) => line.trim() !== '');
-  return next !== undefined && METADATA_LINE.test(next.trim());
+/** True for a `### <action>` heading such as `### create`. */
+export function isActionHeading(line: string): boolean {
+  return actionOf(line) !== undefined;
 }
 
 /**

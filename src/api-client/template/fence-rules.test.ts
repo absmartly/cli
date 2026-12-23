@@ -284,3 +284,73 @@ describe('import with --timestamps', () => {
     expect(() => parseReplaced([...history, ...sample])).toThrow(/must be the last section/);
   });
 });
+
+describe('the error for an unclear fence', () => {
+  const front = ['---', 'name: e', '---'];
+  const error = (lines: string[], forImport = false) => {
+    try {
+      parse(lines, { forImport });
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error('no error');
+  };
+
+  it('gives the file lines of the fences, and a fence the example does not use', () => {
+    const quoted = ['~~~markdown', ...stop, '~~~'];
+    const message = error(
+      [...front, ...history, ...quoted, ...stop, '## Final Report', '~~~', 'Done'],
+      true
+    );
+    expect(message).toContain(
+      'the code fence at line 12 pairs with line 15, but the one at line 19'
+    );
+    expect(message).toContain('quote the example with a ``` fence');
+    expect(message).not.toContain('~~~ fence');
+  });
+
+  it('gives the line of a fence never closed in a variant', () => {
+    const variants = ['## Variants', '### variant_0', 'name: a', '### variant_1', FENCE, 'name: b'];
+    const message = error([...front, ...variants, '### variant_2', 'name: c']);
+    expect(message).toBe(
+      '"### variant_2" is in an unclear code block: the code fence at line 8 is never closed. ' +
+        'Close or remove the stray fence, or quote the example with a ~~~ fence'
+    );
+  });
+
+  it('suggests a longer fence when the example already uses both', () => {
+    const message = error(['## Notes', '~~~', 'x', '~~~', FENCE, ...sample]);
+    expect(message).toContain('the code fence at line 5 is never closed');
+    expect(error(['## Notes', `${FENCE}md`, ...sample, '~~~', 'x', '~~~'])).toContain(
+      'a longer fence than the ones inside it'
+    );
+    expect(error(['## Notes', '~~~md', FENCE, ...sample, '~~~', 'x', '~~~'])).toContain(
+      'a longer fence than the ones inside it'
+    );
+  });
+});
+
+describe('an action heading in an ignored timeline', () => {
+  const timeline = ['## Timeline', '### create', 'time: start_date - 3d'];
+
+  it.each([
+    ['a stray fence', [FENCE, 'time: start_date', 'note']],
+    ['a blank line and a note', ['', 'Stopped early.']],
+    ['nothing', []],
+  ])('is never a custom field when followed by %s', (_, body) => {
+    const template = parse([...timeline, '### stop', ...body]);
+    expect(template.custom_fields).toEqual({});
+    expect(template.parse_warnings).toContain(
+      '"### stop" in the ignored ## Timeline is read as a timeline entry, not a custom field'
+    );
+  });
+
+  it('leaves action-named fields in other sections alone', () => {
+    const fields = ['## Process', '### Start', 'Next quarter', '### stop', 'reason: none'];
+    const template = parse([...fields, ...timeline]);
+    expect(template.custom_fields).toEqual({ Start: 'Next quarter', stop: 'reason: none' });
+    expect(parse(['## Timeline', '### Start', 'Next quarter']).custom_fields).toEqual({
+      Start: 'Next quarter',
+    });
+  });
+});

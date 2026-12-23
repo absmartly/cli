@@ -424,18 +424,28 @@ time: 2024-03-03T09:00:00Z
 
   it('numbers closed fences, and doubts those a stray fence may have shifted', () => {
     const block = ['```', 'x', '```'];
-    const closed = { blocks: [0, 2, 2, 2, 5, 5, 0], doubt: 7 };
+    const closed = { blocks: [0, 2, 2, 2, 5, 5, 0], doubt: 7, cause: 7, partner: undefined };
     expect(fencedLines(['a', ...block, '~~~', '~~~', 'b'])).toEqual(closed);
     expect(fencedLines(['a', ...block, '~~~', '~~~~', 'b'])).toEqual(closed);
-    for (const later of [['```'], ['```', '```js', '```']])
-      expect(fencedLines([...block, ...later])).toEqual({
-        blocks: Array(3 + later.length).fill(0),
-        doubt: 0,
-      });
+    // The stray fence is never closed, or pairs with one and leaves another open.
+    expect(fencedLines([...block, '```'])).toEqual({
+      blocks: Array(4).fill(0),
+      doubt: 0,
+      cause: 3,
+      partner: 2,
+    });
+    expect(fencedLines([...block, '```', '```js', '```'])).toEqual({
+      blocks: Array(6).fill(0),
+      doubt: 0,
+      cause: 4,
+      partner: 2,
+    });
     // Only an opening fence can have a language, so the blocks before it are right.
     expect(fencedLines([...block, '```js', 'x', '```', '```'])).toEqual({
       blocks: [1, 1, 1, 4, 4, 4, 0],
       doubt: 6,
+      cause: 6,
+      partner: undefined,
     });
   });
 });

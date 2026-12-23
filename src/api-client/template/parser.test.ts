@@ -20,7 +20,8 @@ describe('parseExperimentMarkdown', () => {
 
   it('rejects a stray fence in a description that may quote the sections after it', () => {
     expect(() => parseExperimentMarkdown(`## Description\n\`\`\`\n${variantsAndAudience}`)).toThrow(
-      '"## Variants" is in an unclear code block; close the stray fence'
+      '"## Variants" is in an unclear code block: the code fence at line 2 pairs with line 11, ' +
+        'but the one at line 9 does not pair up, so one of them is stray'
     );
   });
 
@@ -30,7 +31,7 @@ describe('parseExperimentMarkdown', () => {
         `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`,
         { forImport: true }
       )
-    ).toThrow(/"## Variants" after ## Timeline .* close the stray fence, move the section above/);
+    ).toThrow(/"## Variants" after ## Timeline .* stray fence.*, or move the section above/);
   });
 
   it('should parse frontmatter fields', () => {
@@ -625,7 +626,8 @@ describe('a stray code fence', () => {
   it('in a timeline comment is an error when it could hide Variants', () => {
     const comment = timeline.slice(0, 3);
     expect(() => parse([...comment, FENCE, ...variants], true)).toThrow(
-      /"## Variants" after ## Timeline is in an unclear code block; close the stray fence, move the section above ## Timeline, or quote it with a longer or ~~~ fence/
+      '"## Variants" after ## Timeline is in an unclear code block: the code fence at line 4 pairs with line 12, ' +
+        'but the one at line 9 does not pair up, so one of them is stray. Close or remove the stray fence, or quote the example with a ~~~ fence, or move the section above ## Timeline'
     );
   });
 
