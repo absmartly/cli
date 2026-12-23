@@ -325,7 +325,9 @@ describe('buildExperimentPayload', () => {
           { name: 'exp', owners: usersOf(n).map((u) => u.email) },
           { ...baseContext, users: usersOf(n) }
         );
-      await expectLinearAsync(build, 5_000);
+      // The 4n run allocates enough to trigger GC, so a busy runner can push one
+      // measurement past the bound; a quadratic matcher is ~15x on every attempt.
+      await expectLinearAsync(build, 5_000, { attempts: 3 });
       const { payload } = await build(20_000);
       expect((payload.owners as unknown[]).length).toBe(20_000);
     });
