@@ -401,10 +401,11 @@ function checkQuotedHeadings(
  */
 function checkStrayFences(
   lines: string[],
-  { blocks, byNumber, unclosed, isWrong }: Fences,
+  fences: Fences,
   importance: (index: number) => 0 | 1 | 2,
   at: LineName
 ): string | undefined {
+  const { blocks, byNumber, unclosed, isWrong } = fences;
   const unclear = (index: number) =>
     `so it is unclear whether "${lines[index]!.trim()}" at ${at(index)} is quoted. `;
   const adviceOf = (block: Block) =>
@@ -434,7 +435,7 @@ function checkStrayFences(
     }
   }
   const wrong = unclosed ?? [...byNumber.values()].find(({ nested }) => nested !== undefined);
-  const doubt = findDoubt(lines, importance) ?? (wrong && firstQuoted());
+  const doubt = findDoubt(lines, fences, importance) ?? (wrong && firstQuoted());
   if (!doubt) return undefined;
   if (!wrong && (doubt.isTie || doubt.isIndented || doubt.importance < 2)) {
     return (

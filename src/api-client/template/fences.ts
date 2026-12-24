@@ -13,11 +13,14 @@ interface Delimiter {
   /** Without an info string: it can close a block as well as open one. */
   isBare: boolean;
   isCode: boolean;
+  /** Equal for fences that open the same kind of block. */
+  key: string;
 }
 
 const width = (space: string) => space.replace(/\t/g, '    ').length;
 
 function delimiterOf(line: string): Delimiter | undefined {
+  if (!line.includes('```') && !line.includes('~~~')) return undefined;
   const match = FENCE.exec(line.trimEnd());
   if (!match) return undefined;
   const fence = match[3]!;
@@ -35,6 +38,7 @@ function delimiterOf(line: string): Delimiter | undefined {
     markers,
     isBare: info === '',
     isCode: info !== '' && !PROSE_LANGUAGES.has(language),
+    key: `${fence[0]}${fence.length},${indent + markers}`,
   };
 }
 
@@ -110,6 +114,8 @@ export type Blocks = number[];
 
 export interface Fences {
   blocks: Blocks;
+  /** Every fence, quoted ones included, by its line. */
+  delimiters: Map<number, Delimiter>;
   /** The blocks by their number. */
   byNumber: Map<number, Block>;
   /** The block that is never closed; it is the last one. */
@@ -124,12 +130,14 @@ export interface Fences {
 export function pairFences(lines: string[]): Fences {
   const blocks = new Array<number>(lines.length).fill(0);
   const byNumber = new Map<number, Block>();
+  const delimiters = new Map<number, Delimiter>();
   let state: State = { wrong: 0, odd: 0 };
   let block: Block | undefined;
   for (const [at, line] of lines.entries()) {
     if (block) blocks[at] = block.from + 1;
     const delimiter = delimiterOf(line);
     if (!delimiter) continue;
+    delimiters.set(at, delimiter);
     const next = after(state, delimiter);
     if (!block && next.open) {
       const { char, length, isBare, isCode } = delimiter;
@@ -147,6 +155,7 @@ export function pairFences(lines: string[]): Fences {
   }
   return {
     blocks,
+    delimiters,
     byNumber,
     unclosed: block,
     isWrong: atEnd(state).wrong > 0,
@@ -167,6 +176,9 @@ export interface Doubt {
   importance: number;
 }
 
+const isSameState = (a: State, b: State) =>
+  a.open?.key === b.open?.key && a.inner?.key === b.inner?.key;
+
 type Reading = State & { fence: number; doubt?: Omit<Doubt, 'isTie'> };
 
 // Readings only multiply with the number of fence lengths in use.
@@ -178,17 +190,20 @@ const MAX_READINGS = 64;
  * quoted. A reading that puts a line of importance 2 in a ``` block is no
  * candidate, since that is an error itself. All the readings are followed in
  * one pass; those in the same state have the same future, so the best is kept.
+ * Fences that all pair up normally have no such reading.
  */
 export function findDoubt(
   lines: string[],
+  { delimiters, isWrong, hasOdd }: Fences,
   importance: (index: number) => 0 | 1 | 2
 ): Doubt | undefined {
+  if (!isWrong && !hasOdd) return undefined;
   let base: State = { wrong: 0, odd: 0 };
   let readings: Reading[] = [];
   const isBetter = (a: State, b: State) =>
     a.wrong < b.wrong || (a.wrong === b.wrong && a.odd < b.odd);
-  for (const [line, text] of lines.entries()) {
-    const delimiter = delimiterOf(text);
+  for (const line of lines.keys()) {
+    const delimiter = delimiters.get(line);
     if (!delimiter) {
       const level = readings.length > 0 ? importance(line) : 0;
       if (level === 0) continue;
@@ -200,22 +215,20 @@ export function findDoubt(
       }
       continue;
     }
-    const candidates: Reading[] = readings.map((reading) => ({
-      ...reading,
-      ...after(reading, delimiter),
-    }));
-    candidates.push({ ...base, fence: line });
+    const removed: Reading = { ...base, fence: line };
     base = after(base, delimiter);
     const best = new Map<string, Reading>();
-    const key = ({ open, inner }: State) =>
-      [open, inner].map((d) => d && [d.char, d.length, d.indent + d.markers]).join('|');
-    for (const reading of candidates) {
-      const importanceSoFar = reading.doubt?.importance ?? 0;
-      if (importanceSoFar === 0 && key(reading) === key(base)) continue;
-      const id = `${key(reading)}|${importanceSoFar}`;
+    const keep = (state: State, { fence, doubt }: Reading) => {
+      const level = doubt?.importance ?? 0;
+      if (level === 0 && isSameState(state, base)) return;
+      const id = `${state.open?.key}|${state.inner?.key}|${level}`;
       const other = best.get(id);
-      if (other ? isBetter(reading, other) : best.size < MAX_READINGS) best.set(id, reading);
-    }
+      if (other ? !isBetter(state, other) : best.size >= MAX_READINGS) return;
+      const { open, inner, wrong, odd } = state;
+      best.set(id, { open, inner, wrong, odd, fence, ...(doubt && { doubt }) });
+    };
+    for (const reading of readings) keep(after(reading, delimiter), reading);
+    keep(removed, removed);
     readings = [...best.values()];
   }
   base = atEnd(base);

@@ -350,7 +350,7 @@ dash-key: e
       for (const start of ['', '~~~~md\n', '```\n~~~\n```\n'])
         expectLinear(
           attempt((n) => start + quote.repeat(n)),
-          10_000
+          5_000
         );
     });
 
