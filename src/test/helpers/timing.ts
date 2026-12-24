@@ -6,9 +6,10 @@ interface LinearOptions {
   floorMs?: number;
   repeats?: number;
   /**
-   * Measures n and 4n again, up to this many times, while the ratio fails.
-   * Noise only makes a ratio larger, so a linear run passes on some attempt
-   * while a quadratic one fails on all of them.
+   * Measures n and 4n this many times in turn and compares the fastest run of
+   * each size. Noise only adds time, so it has to hit every run of a size to
+   * change the ratio: on 4n it can fail linear work, on n it can excuse
+   * quadratic work. More attempts make both less likely; neither is ruled out.
    */
   attempts?: number;
 }
@@ -74,14 +75,13 @@ export async function expectLinearAsync(
   n: number,
   options: LinearOptions = {}
 ): Promise<void> {
-  const { repeats = 3, attempts = 1, maxRatio = 8, floorMs = 2 } = options;
+  const { repeats = 3, attempts = 1 } = options;
   await run(n); // warm up the JIT
   let small = Infinity;
   let large = Infinity;
   for (let attempt = 0; attempt < attempts; attempt++) {
-    small = await bestOf(() => run(n), repeats);
-    large = await bestOf(() => run(4 * n), repeats);
-    if (large < maxRatio * Math.max(small, floorMs)) break;
+    small = Math.min(small, await bestOf(() => run(n), repeats));
+    large = Math.min(large, await bestOf(() => run(4 * n), repeats));
   }
   assertScaling(small, large, options);
 }
