@@ -1,3 +1,4 @@
+import { switchbackClustersCommand } from './commands/switchback-clusters/index.js';
 import { Command } from 'commander';
 import { version } from './lib/utils/version.js';
 import { experimentsCommand } from './commands/experiments/index.js';
@@ -98,6 +99,7 @@ program.addCommand(versionCommand);
 program.addCommand(appsCommand);
 program.addCommand(envsCommand);
 program.addCommand(unitsCommand);
+program.addCommand(switchbackClustersCommand);
 program.addCommand(goalsCommand);
 program.addCommand(segmentsCommand);
 program.addCommand(teamsCommand);

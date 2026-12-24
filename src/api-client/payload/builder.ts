@@ -1,6 +1,13 @@
-import type { ExperimentTemplate, VariantTemplate } from '../template/parser.js';
+import {
+  KNOWN_BODY_SECTIONS,
+  type ExperimentTemplate,
+  type VariantTemplate,
+} from '../template/parser.js';
+import type { StoredField } from '../template/custom-fields.js';
+import { dropBlankFields } from '../template/blank-fields.js';
+import { timelineSectionWarnings } from '../template/timeline.js';
 import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
-import { createNameResolver, resolveByName, type ResolverContext } from './resolver.js';
+import { createNameResolver, numericRef, resolveByName, type ResolverContext } from './resolver.js';
 import { buildSecondaryMetrics } from './metrics-builder.js';
 import { resolveScreenshot } from '../template/screenshot.js';
 import {
@@ -10,15 +17,26 @@ import {
   DEFAULT_TRAFFIC,
   DEFAULT_REQUIRED_ALPHA,
   DEFAULT_REQUIRED_POWER,
-  DEFAULT_FUTILITY_TYPE,
-  DEFAULT_MIN_ANALYSIS_INTERVAL,
-  DEFAULT_FIRST_ANALYSIS_INTERVAL,
-  DEFAULT_MAX_DURATION_INTERVAL,
   DEFAULT_BASELINE_PARTICIPANTS,
   DEFAULT_AUDIENCE,
   DEFAULT_CONTROL_NAME,
   DEFAULT_TREATMENT_NAME,
 } from './defaults.js';
+import { applyAnalysisFields } from './analysis.js';
+import {
+  applySwitchbackFields,
+  hasSwitchbackInput,
+  isSwitchback,
+  type SwitchbackInput,
+} from './switchback.js';
+import { parseCSV } from './parse-csv.js';
+import {
+  applyHoldoutFields,
+  applyHoldoutParticipation,
+  hasHoldoutInput,
+  parseHoldoutParticipation,
+  type HoldoutInput,
+} from './holdout.js';
 
 const CONFIG_PREVIEW_LENGTH = 100;
 
@@ -63,7 +81,7 @@ interface CustomFieldResult {
 
 type LookupUser = NonNullable<ResolverContext['users']>[number];
 
-interface UserLookup {
+export interface UserLookup {
   /** First user, in input order, whose lowercased email equals `ref`. */
   byEmail(ref: string): LookupUser | undefined;
   /** Users whose lowercased email or "first last" equals `ref`, in input order. */
@@ -71,10 +89,21 @@ interface UserLookup {
 }
 
 /**
+ * Users matching an email, "First Last" or "Name <email>" reference. Archived
+ * users only count when no active user matches.
+ */
+export function matchUserRef(lookup: UserLookup, ref: string): LookupUser[] {
+  const raw = ref.trim();
+  const matches = lookup.matching((extractAngleBracketed(raw) ?? raw).toLowerCase());
+  const active = matches.filter((user) => !user.archived);
+  return active.length > 0 ? active : matches;
+}
+
+/**
  * Indexes users once so resolving each template reference is a map lookup
  * rather than a scan of every user (which was quadratic in owners x users).
  */
-function indexUsers(users: ResolverContext['users']): UserLookup {
+export function indexUsers(users: ResolverContext['users']): UserLookup {
   const byEmail = new Map<string, LookupUser>();
   const byEmailOrName = new Map<string, LookupUser[]>();
   for (const u of users ?? []) {
@@ -99,16 +128,30 @@ function buildCustomSectionFieldValues(
   context: ResolverContext,
   experimentType: string,
   ownerId: number | undefined,
-  templateCustomFields?: Record<string, string>
+  templateCustomFields?: Record<string, string>,
+  { storedFields = [], warnDroppedFields = false }: BuildPayloadOptions = {}
 ): CustomFieldResult {
   const warnings: string[] = [];
+  const noMatch = (name: string) =>
+    `Custom field "${name}" in template has no matching custom section field`;
+  const isGiven = (title: string) =>
+    Object.keys(templateCustomFields ?? {}).some(
+      (name) => name.toLowerCase() === title.toLowerCase()
+    );
+  const warnDropped = (used: Set<StoredField>) => {
+    if (!warnDroppedFields) return;
+    for (const stored of storedFields)
+      if (!used.has(stored) && stored.title && stored.text.trim() && !isGiven(stored.title))
+        warnings.push(noMatch(stored.title));
+  };
 
   if (!context.customSectionFields || context.customSectionFields.length === 0) {
     if (templateCustomFields && Object.keys(templateCustomFields).length > 0) {
       for (const name of Object.keys(templateCustomFields)) {
-        warnings.push(`Custom field "${name}" in template has no matching custom section field`);
+        warnings.push(noMatch(name));
       }
     }
+    warnDropped(new Set());
     return { values: undefined, warnings };
   }
 
@@ -132,15 +175,26 @@ function buildCustomSectionFieldValues(
     }
     for (const name of Object.keys(templateCustomFields)) {
       if (!relevantKeys.has(name.toLowerCase())) {
-        warnings.push(`Custom field "${name}" in template has no matching custom section field`);
+        warnings.push(noMatch(name));
       }
     }
   }
 
   if (relevantFields.length === 0) {
+    warnDropped(new Set());
     return { values: undefined, warnings };
   }
 
+  // A field of another type (test or feature) has its own ID, so its title counts.
+  const storedById = new Map(storedFields.map((stored) => [stored.id, stored]));
+  const storedByTitle = new Map(storedFields.map((stored) => [stored.title.toLowerCase(), stored]));
+  const findStored = (field: { id: number; title?: string; type: string }) => {
+    const stored =
+      storedById.get(String(field.id)) ?? storedByTitle.get((field.title ?? '').toLowerCase());
+    return stored?.value != null && (stored.type ?? field.type) === field.type ? stored : undefined;
+  };
+
+  const used = new Set<StoredField>();
   const userLookup = indexUsers(context.users);
   const fieldValues: Record<string, { type: string; value: string }> = {};
   for (const field of relevantFields) {
@@ -168,9 +222,20 @@ function buildCustomSectionFieldValues(
         }
       }
     }
+    const stored = findStored(field);
+    if (stored) {
+      used.add(stored);
+      const given = templateFieldMap.get((field.title ?? '').toLowerCase());
+      const isKept =
+        given === undefined ||
+        given.trim() === stored.text.trim() ||
+        given.trim() === stored.exported?.trim();
+      if (isKept) value = stored.value as string;
+    }
     fieldValues[field.id] = { type: field.type, value };
   }
 
+  warnDropped(used);
   return { values: fieldValues, warnings };
 }
 
@@ -214,6 +279,98 @@ async function buildVariantScreenshots(
   return screenshots;
 }
 
+function templateSwitchbackInput(template: ExperimentTemplate): SwitchbackInput {
+  const values = template.switchback_cluster_values;
+  const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+  return {
+    cluster: str(template.switchback_cluster),
+    clusterValues: Array.isArray(values) ? values.map(String) : parseCSV(str(values)),
+    period: str(template.switchback_period),
+    duration: str(template.switchback_duration),
+    burnIn: str(template.switchback_burn_in),
+    burnOut: str(template.switchback_burn_out),
+    carryover: str(template.switchback_carryover),
+    estimand: str(template.switchback_estimand),
+  };
+}
+
+function applyTemplateSwitchback(
+  payload: Record<string, unknown>,
+  template: ExperimentTemplate,
+  context: ResolverContext
+): void {
+  const input = templateSwitchbackInput(template);
+  if (!isSwitchback(template.randomization_type)) {
+    if (hasSwitchbackInput(input)) {
+      throw new Error('Switchback fields need randomization_type: switchback in the template');
+    }
+    return;
+  }
+  applySwitchbackFields(payload, input, context.switchbackClusters ?? [], {
+    explicitAnalysisType: template.analysis_type,
+    explicitSecondaryAnalysisType: template.secondary_metric_analysis_type,
+  });
+}
+
+// Body-section values arrive as strings; frontmatter values keep YAML types.
+function optionalNumber(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) throw new Error(`${name} must be a number, got "${value}"`);
+  return parsed;
+}
+
+function optionalBoolean(value: unknown, name: string): boolean | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'boolean') return value;
+  const text = String(value).trim().toLowerCase();
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  throw new Error(`${name} must be true or false, got "${value}"`);
+}
+
+function templateHoldoutInput(template: ExperimentTemplate): HoldoutInput {
+  const months = template.holdout_duration_months as unknown;
+  const runsUntilStopped =
+    months === null || ['none', 'null'].includes(String(months).trim().toLowerCase());
+  return {
+    holdoutType: template.holdout_type,
+    holdoutPercentage: optionalNumber(template.holdout_percentage, 'holdout_percentage'),
+    percentages: template.percentages,
+    durationMonths: runsUntilStopped ? null : optionalNumber(months, 'holdout_duration_months'),
+    restartAutomatically: optionalBoolean(
+      template.holdout_restart_automatically,
+      'holdout_restart_automatically'
+    ),
+    inclusion: template.holdout_inclusion,
+  };
+}
+
+/** Holdout participation refs (`<name or id>:<in|out>`) from a template. */
+export function templateHoldoutParticipation(template: ExperimentTemplate) {
+  const raw = template.holdout_participation;
+  const values = Array.isArray(raw) ? raw.map(String) : parseCSV(raw);
+  return parseHoldoutParticipation(values);
+}
+
+function applyTemplateHoldout(
+  payload: Record<string, unknown>,
+  template: ExperimentTemplate,
+  context: ResolverContext
+): void {
+  const input = templateHoldoutInput(template);
+  if (payload.type === 'holdout') {
+    applyHoldoutFields(payload, input, (template.variants ?? []).length > 0);
+  } else if (hasHoldoutInput(input)) {
+    throw new Error('holdout_* template fields only apply to type: holdout');
+  }
+  applyHoldoutParticipation(
+    payload,
+    templateHoldoutParticipation(template),
+    context.holdoutIds ?? new Map()
+  );
+}
+
 const KNOWN_TEMPLATE_KEYS = new Set([
   'name',
   'display_name',
@@ -246,7 +403,48 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'group_sequential_min_analysis_interval',
   'group_sequential_first_analysis_interval',
   'group_sequential_max_duration_interval',
+  'secondary_metric_analysis_type',
+  'fully_sequential_max_duration_interval',
+  'randomization_type',
+  'switchback_cluster',
+  'switchback_cluster_values',
+  'switchback_period',
+  'switchback_duration',
+  'switchback_burn_in',
+  'switchback_burn_out',
+  'switchback_carryover',
+  'switchback_estimand',
+  'holdout_type',
+  'holdout_percentage',
+  'holdout_duration_months',
+  'holdout_restart_automatically',
+  'holdout_inclusion',
+  'holdout_participation',
+  // Parser metadata, not a user field.
+  'parse_warnings',
 ]);
+
+/** Template keys that only `experiments import` reads. */
+export const IMPORT_ONLY_TEMPLATE_KEYS = [
+  'timeline',
+  'iteration',
+  'source',
+  'seed',
+  'traffic_seed',
+  'datasource',
+] as const;
+
+export interface BuildPayloadOptions {
+  /**
+   * Custom field values of the experiment the template changes. A field that the
+   * template leaves out, or gives with the stored text, keeps its stored value.
+   */
+  storedFields?: StoredField[];
+  /** Warn about stored values that have no field in the catalogue, e.g. an archived one. */
+  warnDroppedFields?: boolean;
+  /** Building the create body for an import: import-only keys are expected. */
+  forImport?: boolean;
+}
 
 export interface BuildPayloadResult {
   payload: Record<string, unknown>;
@@ -254,16 +452,28 @@ export interface BuildPayloadResult {
 }
 
 export async function buildExperimentPayload(
-  template: ExperimentTemplate,
+  input: ExperimentTemplate,
   context: ResolverContext,
-  defaultType = 'test'
+  defaultType = 'test',
+  options: BuildPayloadOptions = {}
 ): Promise<BuildPayloadResult> {
-  const warnings: string[] = [];
+  const template = dropBlankFields(input);
+  const warnings: string[] = [...(template.parse_warnings ?? [])];
 
+  const importOnly: readonly string[] = IMPORT_ONLY_TEMPLATE_KEYS;
+  const ignoredImportKeys: string[] = [];
   for (const key of Object.keys(template)) {
-    if (!KNOWN_TEMPLATE_KEYS.has(key) && (template as Record<string, unknown>)[key] !== undefined) {
+    if ((template as Record<string, unknown>)[key] === undefined) continue;
+    if (importOnly.includes(key)) {
+      if (!options.forImport) ignoredImportKeys.push(key);
+    } else if (!KNOWN_TEMPLATE_KEYS.has(key)) {
       warnings.push(`Unknown template field "${key}" will be ignored`);
     }
+  }
+  if (ignoredImportKeys.length > 0) {
+    warnings.push(
+      `Template fields ${ignoredImportKeys.join(', ')} are only used by experiments import and are ignored`
+    );
   }
   const experimentType = template.type ?? defaultType;
   const variants = buildVariants(template);
@@ -291,32 +501,31 @@ export async function buildExperimentPayload(
   // experiment defaults here makes the backend reject template-created flags
   // (notably the group-sequential interval fields) with HTTP 500.
   if (experimentType !== 'feature') {
-    payload.analysis_type = analysisType;
     payload.required_alpha = template.required_alpha ?? DEFAULT_REQUIRED_ALPHA;
     payload.required_power = template.required_power ?? DEFAULT_REQUIRED_POWER;
     payload.baseline_participants_per_day =
       template.baseline_participants ?? DEFAULT_BASELINE_PARTICIPANTS;
   }
 
-  if (experimentType !== 'feature' && template.minimum_detectable_effect)
-    payload.minimum_detectable_effect = template.minimum_detectable_effect;
+  if (experimentType !== 'feature') {
+    warnings.push(
+      ...applyAnalysisFields(payload, {
+        analysisType,
+        secondaryMetricAnalysisType: template.secondary_metric_analysis_type,
+        minimumDetectableEffect: template.minimum_detectable_effect,
+        groupSequentialFutilityType: template.group_sequential_futility_type,
+        groupSequentialAnalysisCount: template.group_sequential_analysis_count,
+        groupSequentialMinAnalysisInterval: template.group_sequential_min_analysis_interval,
+        groupSequentialFirstAnalysisInterval: template.group_sequential_first_analysis_interval,
+        groupSequentialMaxDurationInterval: template.group_sequential_max_duration_interval,
+        fullySequentialMaxDurationInterval: template.fully_sequential_max_duration_interval,
+      })
+    );
+  }
   if (experimentType !== 'feature' && template.baseline_primary_metric_mean)
     payload.baseline_primary_metric_mean = template.baseline_primary_metric_mean;
   if (experimentType !== 'feature' && template.baseline_primary_metric_stdev)
     payload.baseline_primary_metric_stdev = template.baseline_primary_metric_stdev;
-
-  if (experimentType !== 'feature' && analysisType === 'group_sequential') {
-    payload.group_sequential_futility_type =
-      template.group_sequential_futility_type ?? DEFAULT_FUTILITY_TYPE;
-    if (template.group_sequential_analysis_count)
-      payload.group_sequential_analysis_count = template.group_sequential_analysis_count;
-    payload.group_sequential_min_analysis_interval =
-      template.group_sequential_min_analysis_interval ?? DEFAULT_MIN_ANALYSIS_INTERVAL;
-    payload.group_sequential_first_analysis_interval =
-      template.group_sequential_first_analysis_interval ?? DEFAULT_FIRST_ANALYSIS_INTERVAL;
-    payload.group_sequential_max_duration_interval =
-      template.group_sequential_max_duration_interval ?? DEFAULT_MAX_DURATION_INTERVAL;
-  }
 
   const builtScreenshots = await buildVariantScreenshots(template, warnings);
   payload.variant_screenshots = builtScreenshots;
@@ -326,7 +535,14 @@ export async function buildExperimentPayload(
     payload.applications = [{ application_id: app.id, application_version: '0' }];
   }
 
-  if (template.unit_type) {
+  // A switchback's unit type comes from its cluster and it has no audience;
+  // the backend rejects both, so they are neither resolved nor sent.
+  const switchback = isSwitchback(template.randomization_type);
+  if (switchback && template.unit_type) {
+    warnings.push(
+      'unit_type is ignored for switchback experiments; the unit type comes from the switchback cluster'
+    );
+  } else if (template.unit_type) {
     const unitType = resolveByName(context.unitTypes, template.unit_type, 'Unit type');
     payload.unit_type = { unit_type_id: unitType.id };
   }
@@ -363,6 +579,9 @@ export async function buildExperimentPayload(
     payload.secondary_metrics = allMetrics;
   }
 
+  applyTemplateSwitchback(payload, template, context);
+  applyTemplateHoldout(payload, template, context);
+
   let ownerId: number | undefined;
   if (template.owners && template.owners.length > 0 && context.users) {
     const userLookup = indexUsers(context.users);
@@ -372,9 +591,7 @@ export async function buildExperimentPayload(
       if (!isNaN(asInt) && String(asInt) === String(ownerRef).trim()) {
         resolvedOwners.push({ user_id: asInt });
       } else {
-        const raw = String(ownerRef).trim();
-        const ref = (extractAngleBracketed(raw) ?? raw).toLowerCase();
-        const matches = userLookup.matching(ref);
+        const matches = matchUserRef(userLookup, String(ownerRef));
         if (matches.length === 1) {
           resolvedOwners.push({ user_id: matches[0]!.id });
         } else if (matches.length > 1) {
@@ -399,12 +616,18 @@ export async function buildExperimentPayload(
   if (template.teams && template.teams.length > 0 && context.teams) {
     const teamByName = new Map<string, (typeof context.teams)[number]>();
     for (const team of context.teams) {
+      if (typeof team.name !== 'string') continue; // ID-only placeholder
       const key = team.name.toLowerCase();
       if (!teamByName.has(key)) teamByName.set(key, team);
     }
+    const teamById = new Map(context.teams.map((team) => [team.id, team]));
     const resolvedTeams: Array<{ team_id: number }> = [];
-    for (const teamName of template.teams) {
-      const team = teamByName.get(teamName.toLowerCase());
+    for (const teamRef of template.teams) {
+      // YAML reads an unquoted ID as a number.
+      const teamName = String(teamRef);
+      // An ID wins over a team whose name is that number, as in resolveByName.
+      const team =
+        teamById.get(numericRef(teamName) ?? NaN) ?? teamByName.get(teamName.toLowerCase());
       if (team) {
         resolvedTeams.push({ team_id: team.id });
       } else {
@@ -421,7 +644,7 @@ export async function buildExperimentPayload(
       if (!tagByName.has(key)) tagByName.set(key, tag);
     }
     const resolvedTags: Array<{ experiment_tag_id: number }> = [];
-    for (const tagName of template.tags) {
+    for (const tagName of template.tags.map(String)) {
       const tag = tagByName.get(tagName.toLowerCase());
       if (tag) {
         resolvedTags.push({ experiment_tag_id: tag.id });
@@ -432,7 +655,9 @@ export async function buildExperimentPayload(
     if (resolvedTags.length > 0) payload.experiment_tags = resolvedTags;
   }
 
-  if (template.audience) {
+  if (switchback && template.audience) {
+    warnings.push('audience is ignored for switchback experiments');
+  } else if (template.audience) {
     try {
       payload.audience = JSON.stringify(JSON.parse(template.audience));
     } catch {
@@ -447,12 +672,22 @@ export async function buildExperimentPayload(
     context,
     experimentType,
     ownerId,
-    template.custom_fields
+    template.custom_fields,
+    options
   );
   if (customFieldResult.values) {
     payload.custom_section_field_values = customFieldResult.values;
   }
   warnings.push(...customFieldResult.warnings);
 
+  const customSectionTitles = (context.customSectionFields ?? [])
+    .map((f) => f.custom_section?.title)
+    .filter((title): title is string => typeof title === 'string');
+  warnings.push(
+    ...timelineSectionWarnings(template.timeline ?? [], [
+      ...KNOWN_BODY_SECTIONS,
+      ...customSectionTitles,
+    ])
+  );
   return { payload, warnings };
 }

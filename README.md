@@ -229,6 +229,15 @@ abs experiments create --from-file experiment.md         # from template
 abs experiments create --name my-experiment --dry-run    # preview the request (stderr)
 abs experiments create --name my-experiment --dry-run --curl  # preview as curl command
 cat template.md | abs experiments create --from-file -   # from stdin
+abs experiments create --name fst --analysis-type fully_sequential --fs-max-duration-interval 8w
+abs experiments create --name sb --randomization-type switchback --switchback-cluster Store \
+  --switchback-period 6h --switchback-duration 144h --switchback-burn-in 30m --guardrail-metrics "Revenue"
+abs experiments create --name ho --type holdout --holdout-type full --holdout-percentage 5 \
+  --holdout-duration-months 6 --unit-type 1
+
+# Import a historical experiment with its timeline (see "Import historical experiments")
+abs experiments import --from-file history.md --source legacy-tool
+abs --dry-run experiments import --from-file history.md  # print the import body only
 
 # Clone an experiment
 abs experiments clone 123 --name my-clone                # clone with new name
@@ -1148,6 +1157,19 @@ abs units archive 1
 abs units archive 1 --unarchive
 ```
 
+### Switchback clusters
+
+Aliases: `sb-clusters`. Needs the `switchbacks` dev flag.
+
+```bash
+abs switchback-clusters list
+abs switchback-clusters get Store
+abs switchback-clusters create --name Store --description "Units in the same store switch together"
+abs switchback-clusters archive Store
+abs switchback-clusters link Store --unit-type user_id --attribute-path store
+abs switchback-clusters link Store --goal checkout --property-path store
+```
+
 ### Administration
 
 #### Roles
@@ -1550,6 +1572,95 @@ abs experiments clone 123 --name my-clone
 abs experiments restart 123 --from-file changes.md --reason hypothesis_iteration
 ```
 
+A `clone --from-file` template only needs the fields to change; the rest, including the variant split, comes from the source. If the file changes the number of variants, the source split no longer applies; set `percentages` unless you want the default `50/50`. Variants are replaced as a whole when the file sets any. Custom fields are replaced one by one, and the others keep their stored value, in `update` and `restart` files too. Changing `analysis_type` drops source settings the new type does not support. For `update`, an `analysis_type` in the file wins over `--analysis-type`. An `update` or `restart` file leaves the stored analysis type, planning settings, alpha, power and participants as they are when it does not set them. A setting with a blank value, such as `" "`, counts as not set, in every command. Group sequential settings need `analysis_type: group_sequential`, stored or in the file.
+
+### Import historical experiments
+
+```bash
+abs --dry-run experiments import --from-file history.md --iteration 1 --source legacy-tool
+abs experiments import --from-file history.md --iteration 1 --source legacy-tool
+abs experiments import --from-file history.md --timestamps @timestamps.json
+```
+
+Import records historical lifecycle actions and comments without replaying them. It requires Create and Admin permission in the experiment category. Iteration defaults to 1; later iterations require the preceding iteration to exist with a closed assignment window and inherit its seeds and datasource unless overridden. Use `--seed` and `--traffic-seed` for signed 64-bit decimal strings and `--datasource` for a datasource name or ID. In YAML, quote seed values to preserve their precision. `--state` explicitly sets the final state; template `state` is ignored, and otherwise the server derives the state from the history.
+
+Only `experiments import` reads `## Timeline`. `create`, `update`, `restart` and `clone` ignore it with a warning, so it can hold relative times such as `start_date - 8d`, and other sections may follow it. `## Variants`, `## Audience` and custom-field sections after it are still read. Other text after it may be part of a note, so its `key: value` settings, such as `name`, are ignored with a warning that names the section, as is a custom field that looks like a timeline entry. The rest of this section is about import.
+
+`## Timeline` must be the last section of the template: it runs to the end of the file, so notes can hold their own `## ` headings. A `## Variants` or `## Audience` after it is an error, and nothing is sent; move it above the timeline, or put it in a `~~~` block if it is part of a note. Other known or custom section headings stay in the note, with a warning.
+
+To quote part of a template, put it in a `~~~` block:
+
+````markdown
+## Description
+
+### Notes
+
+~~~
+## Variants
+
+### variant_0
+name: Sample
+~~~
+````
+
+This holds for every command that reads a template. Template headings are the known sections (`## Variants`, `## Audience`, `## Timeline`, `## Description`, `## Basic Info`, `## Runtime`, `## Traffic`, `## Unit & Application`, `## Metrics`, `## Custom Fields`), `### variant_N` and, in a file with a `## Timeline`, the action headings such as `### stop`. Nothing in a `~~~` block with one of these is used, settings such as `name:` included. In a ``` block of any length they are an error, since a stray ``` could hide a real section. Blocks without template headings, such as config, JSON, shell or compiler output, can use either fence, also inside a list item (`1. ```js`). Fence-like lines of the other character in them are just text.
+
+These are errors that name the lines: a second `## Variants` or `## Audience` outside a `~~~` block; an unclosed fence, or one that opens inside a block of its own kind, when it may hide or expose a heading or replace a setting; and several blocks with unusual fences (a longer closing fence, or an unclosed fence inside) when leaving out one fence would pair them up better and change whether a template heading is quoted. When the fences pair up but could be read another way, or an unclosed fence changes nothing, there is a warning.
+
+An export keeps the text of a custom field as it is whenever it reads back the same. Otherwise it writes the code blocks or headings another way and prints a warning that names the field. `clone`, `update` and `restart` do not depend on this: they send every field you did not change exactly as stored.
+
+Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is one in a `~~~` block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections. The other commands also read a Timeline section as custom fields when none of its entries has a `time:` that is a date-time or relative to a date such as `start_date`. Use full ISO 8601 date-times with `Z` or an explicit offset:
+
+```markdown
+---
+name: checkout_history
+unit_type: user_id
+analysis_type: fixed_horizon
+---
+
+## Timeline
+
+### create
+time: 2020-01-01T09:00:00Z
+user: ann@example.com
+
+### start
+time: 2020-01-03T09:00:00+01:00
+note: Rollout started
+
+### comment
+time: 2020-01-04T09:00:00Z
+id: rollout-check
+
+Initial checks passed.
+
+### stop
+time: 2020-01-20T09:00:00Z
+reason: operational_decision
+```
+
+Actions are `create`, `ready`, `development`, `start`, `full_on` (requires `full_on_variant`), `stop`, `archive`, `unarchive`, and `comment`. `user` accepts an ID, email, or full name and defaults to the authenticated user. Missing `create` is set an hour before the earliest entry; missing stop reasons default to `operational_decision`. Comments are sorted by time, limited to 100, and kept between the create time and two minutes before now, to absorb clock skew. Lifecycle times later than now are rejected; lifecycle times within the last two minutes are moved back to two minutes before now, with a warning, keeping their order. Use `reply_to` to reference another comment's `id`. Nested replies attach to the top-level comment, and a reply written before its parent is placed right after it. Use `--timestamps` with inline JSON or `@file` to supply the API timestamp map instead. The map is then the whole history: a `## Timeline` with dated entries is ignored, with a warning, and so is everything after it. A `## Timeline` custom section with no dated entries keeps its fields and the sections after it, even when a field's text starts with `time:` or `reason:`. A section that may be either is an error.
+
+Deactivated owners and archived unit types, applications, teams, metrics and switchback clusters are found on import, since the history may predate them. An active record wins over an archived one with the same name; use the ID to pick the archived one. The server only accepts archived unit types, metrics and clusters for closed history. `holdout_participation` is ignored on import, with a warning. Existing `screenshot_id` values are sent as-is. On a live import, new screenshots are uploaded first; `--dry-run` prints the import request without uploading them or sending the import POST. Read-only lookups still run. An existing name and iteration returns HTTP 409; invalid configuration or history returns HTTP 422. Holdouts, events, and metric results cannot be imported.
+
+### Experiment design fields
+
+| Design | Template fields | Notes |
+| --- | --- | --- |
+| Fully sequential | `analysis_type: fully_sequential`, `fully_sequential_max_duration_interval`, `secondary_metric_analysis_type` | Requires `beta_feature_asympcs_enabled`. Secondary analysis is `fixed_horizon` or `fully_sequential`. Fully sequential primary analysis does not send an MDE or group-sequential settings. Group-sequential analysis uses either an MDE or a max duration, not both. |
+| Switchback | `randomization_type: switchback`, `switchback_cluster`, `switchback_cluster_values`, `switchback_period`, `switchback_duration`, `switchback_burn_in`, `switchback_burn_out`, `switchback_carryover`, `switchback_estimand` | Requires the `switchbacks` dev flag. Use an existing cluster name or ID; exported templates use the ID. Period and duration are whole hours (`6h`, `144h`); duration must be at least six periods and a multiple of the period. Fixed horizon, 100% traffic, guardrail-only secondary metrics, and no full-on. Unit type, audience, and variant split are not sent. |
+| Holdout | `type: holdout`, `holdout_type`, `holdout_percentage` or `percentages`, `holdout_duration_months`, `holdout_restart_automatically`, `holdout_inclusion` | Live create only; requires `beta_feature_holdouts_enabled`. `full` has two arms and `all_full_on` has three. Held-out shares are whole percentages from 1 to 10 and together cannot exceed 10%. Duration is 3, 6, or 12 months, or omitted to run until stopped. Automatic restart requires a duration. Holdouts cannot start in development. |
+
+Regular unit-randomized tests can specify `holdout_participation` as a list such as `["42:out", "Global holdout:in"]`. See `abs experiments create --help` for the corresponding flags, including `--fs-max-duration-interval`, `--switchback-cluster`, and `--holdout-type`.
+
+Manage clusters separately with `abs switchback-clusters list`, `get`, `create`, `archive`, and `link`. For example:
+
+```bash
+abs switchback-clusters create --name Store --description 'Group assignments by store'
+abs switchback-clusters link Store --unit-type user_id --attribute-path store
+abs switchback-clusters link Store --goal checkout --property-path store
+```
+
 ### Template format
 
 ```markdown
@@ -1626,7 +1737,7 @@ https://jira.example.com/IT-1234
 Template features:
 - **Metrics**: resolved by name, including archived metrics
 - **Owners**: `Name <email>`, email, or user ID
-- **Teams/tags**: resolved by name
+- **Teams/tags**: resolved by name; teams also by ID, which wins over a team whose name is that number. An export gives a record whose name is a number by its ID
 - **Audience**: JSON code block, parsed and compacted for the API
 - **Custom fields**: grouped by section name (matches UI sections)
 - **User-type fields**: exported as email, converted back to `{"selected":[{"userId":N}]}`

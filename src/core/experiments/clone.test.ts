@@ -50,15 +50,42 @@ describe('clone', () => {
       await buildClonePayload(mockClient as any, baseParams);
       expect(mockClient.getExperiment).toHaveBeenCalledWith(id(1));
       expect(experimentToMarkdown).toHaveBeenCalled();
-      expect(parseExperimentMarkdown).toHaveBeenCalledWith('# Test Markdown');
+      expect(parseExperimentMarkdown).toHaveBeenCalledWith('# Test Markdown', {
+        defaultType: baseParams.defaultType,
+      });
       expect(buildPayloadFromTemplate).toHaveBeenCalled();
     });
 
     it('uses overrideContent string without file reading', async () => {
       const params = { ...baseParams, overrideContent: '# Override' };
       await buildClonePayload(mockClient as any, params);
-      expect(parseExperimentMarkdown).toHaveBeenCalledWith('# Override');
+      expect(parseExperimentMarkdown).toHaveBeenCalledWith('# Override', {
+        defaultType: params.defaultType,
+        omitDefaults: true,
+      });
       expect(mergeTemplateOverrides).toHaveBeenCalled();
+    });
+
+    it('preserves the source type when the override file is type-less', async () => {
+      const { parseExperimentMarkdown: parse } = await vi.importActual<
+        typeof import('../../api-client/template/parser.js')
+      >('../../api-client/template/parser.js');
+      vi.mocked(parseExperimentMarkdown)
+        .mockImplementationOnce(parse)
+        .mockImplementationOnce(parse);
+      vi.mocked(experimentToMarkdown).mockResolvedValueOnce(
+        '---\nname: flag\ntype: feature\n---\n'
+      );
+
+      await buildClonePayload(mockClient as any, {
+        ...baseParams,
+        overrideContent: '---\nname: copy\n---\n',
+      });
+
+      expect(mergeTemplateOverrides).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'feature' }),
+        expect.objectContaining({ type: 'feature', name: 'copy' })
+      );
     });
 
     it('does not merge overrides when overrideContent is undefined', async () => {

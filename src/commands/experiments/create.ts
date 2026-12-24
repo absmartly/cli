@@ -10,13 +10,14 @@ import { parseExperimentFile } from '../../lib/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
 import { getDefaultType } from './default-type.js';
+import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { registerCustomFieldOptions, extractCustomFieldValues } from './custom-field-options.js';
 import { buildCreatePayloadFromOptions, createExperiment } from '../../core/experiments/create.js';
 
 function parseInteger(flag: string): (value: string) => number {
   return (value: string) => {
-    const parsed = parseInt(value, 10);
-    if (Number.isNaN(parsed)) {
+    const parsed = Number(value.trim());
+    if (!/^-?\d+$/.test(value.trim()) || !Number.isSafeInteger(parsed)) {
       throw new Error(`Invalid integer for ${flag}: "${value}"`);
     }
     return parsed;
@@ -58,7 +59,10 @@ export const createCommand = new Command('create')
   .option('--teams <names>', 'comma-separated team names or IDs')
   .option('--tags <names>', 'comma-separated tag names or IDs')
   .option('--audience <json>', 'audience filter JSON')
-  .option('--analysis-type <type>', 'analysis type (group_sequential, fixed_horizon)')
+  .option(
+    '--analysis-type <type>',
+    'analysis type (group_sequential, fixed_horizon, fully_sequential)'
+  )
   .option('--required-alpha <value>', 'required alpha (significance level)')
   .option('--required-power <value>', 'required power')
   .option('--baseline-participants <n>', 'baseline participants per day')
@@ -77,7 +81,54 @@ export const createCommand = new Command('create')
   )
   .option(
     '--gs-max-duration-interval <interval>',
-    'group sequential max duration interval (e.g. 6w)'
+    'group sequential max duration interval (e.g. 6w; defaults to 6w unless --mde is given)'
+  )
+  .option(
+    '--secondary-analysis-type <type>',
+    'secondary metric analysis type (fixed_horizon, fully_sequential)'
+  )
+  .option(
+    '--fs-max-duration-interval <interval>',
+    'fully sequential max duration interval (e.g. 8w)'
+  )
+  .option('--randomization-type <type>', 'randomization type (unit, switchback)')
+  .option('--switchback-cluster <name|id>', 'switchback cluster name or ID')
+  .option(
+    '--switchback-cluster-values <values>',
+    'comma-separated cluster values to run on (default: all values)'
+  )
+  .option('--switchback-period <hours>', 'switchback period in whole hours (e.g. 6h)')
+  .option(
+    '--switchback-duration <hours>',
+    'switchback duration in whole hours, a multiple of the period and at least 6 periods (e.g. 144h)'
+  )
+  .option('--switchback-burn-in <duration>', 'burn-in at the start of each period (e.g. 30m)')
+  .option('--switchback-burn-out <duration>', 'burn-out at the end of each period (default 0m)')
+  .option('--switchback-carryover <duration>', 'assumed carryover duration (default: the burn-in)')
+  .option('--switchback-estimand <estimand>', 'estimand (event_weighted, period_weighted)')
+  .option(
+    '--type <type>',
+    'experiment type (test, feature, holdout; default from the command alias)'
+  )
+  .option('--holdout-type <type>', 'holdout type (full, all_full_on)')
+  .option(
+    '--holdout-percentage <pct>',
+    'held-out percentage per held-out arm (1-10); derives --percentages',
+    parseInteger('--holdout-percentage')
+  )
+  .option(
+    '--holdout-duration-months <months>',
+    'holdout duration in months (3, 6, 12); omit to run until stopped',
+    parseInteger('--holdout-duration-months')
+  )
+  .option(
+    '--holdout-restart-automatically',
+    'restart the holdout when its duration ends (needs --holdout-duration-months)'
+  )
+  .option('--holdout-inclusion <mode>', 'how experiments join the holdout (opt_out, opt_in)')
+  .option(
+    '--holdout-participation <holdout:mode...>',
+    'opt this experiment in or out of a holdout (holdout name or ID, then :in or :out)'
   );
 
 registerCustomFieldOptions(createCommand, getDefaultType());
@@ -90,21 +141,33 @@ createCommand.action(
     const client = await getAPIClientFromOptions(globalOptions);
 
     let data: Record<string, unknown>;
+    const defaultType: string = options.type ?? getDefaultType();
+
+    const parseWarnings: string[] = [];
+    const parseFile = (path: string) => {
+      const template = parseExperimentFile(path, {
+        type: options.type,
+        defaultType,
+        warnings: parseWarnings,
+      });
+      for (const warning of parseWarnings) console.log(chalk.yellow(`Warning: ${warning}`));
+      return template;
+    };
 
     if (options.interactive) {
       const base = options.fromFile
-        ? parseExperimentFile(options.fromFile)
-        : { type: getDefaultType(), percentages: '50/50', variants: [], custom_fields: {} };
-      const edited = await runInteractiveEditor(client, base, getDefaultType());
+        ? parseFile(options.fromFile)
+        : { type: defaultType, percentages: '50/50', variants: [], custom_fields: {} };
+      const edited = await runInteractiveEditor(client, base, base.type ?? defaultType);
       if (!edited) return;
-      const result = await buildPayloadFromTemplate(client, edited, getDefaultType());
+      const result = await buildPayloadFromTemplate(client, edited, defaultType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`Warning: ${warning}`));
       }
       data = result.payload;
     } else if (options.fromFile) {
-      const template = parseExperimentFile(options.fromFile);
-      const result = await buildPayloadFromTemplate(client, template, getDefaultType());
+      const template = parseFile(options.fromFile);
+      const result = await buildPayloadFromTemplate(client, template, defaultType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`⚠ ${warning}`));
       }
@@ -120,7 +183,7 @@ createCommand.action(
       data = await buildCreatePayloadFromOptions(client, {
         name: options.name,
         displayName: options.displayName,
-        defaultType: getDefaultType(),
+        defaultType,
         state: options.state,
         variants: options.variants,
         variantConfig: options.variantConfig,
@@ -149,9 +212,30 @@ createCommand.action(
         groupSequentialMinAnalysisInterval: options.gsMinAnalysisInterval,
         groupSequentialFirstAnalysisInterval: options.gsFirstAnalysisInterval,
         groupSequentialMaxDurationInterval: options.gsMaxDurationInterval,
+        secondaryMetricAnalysisType: options.secondaryAnalysisType,
+        fullySequentialMaxDurationInterval: options.fsMaxDurationInterval,
+        randomizationType: options.randomizationType,
+        switchback: {
+          cluster: options.switchbackCluster,
+          clusterValues: parseCSV(options.switchbackClusterValues),
+          period: options.switchbackPeriod,
+          duration: options.switchbackDuration,
+          burnIn: options.switchbackBurnIn,
+          burnOut: options.switchbackBurnOut,
+          carryover: options.switchbackCarryover,
+          estimand: options.switchbackEstimand,
+        },
+        holdout: {
+          holdoutType: options.holdoutType,
+          holdoutPercentage: options.holdoutPercentage,
+          durationMonths: options.holdoutDurationMonths,
+          restartAutomatically: options.holdoutRestartAutomatically,
+          inclusion: options.holdoutInclusion,
+        },
+        holdoutParticipation: options.holdoutParticipation,
         customFields: extractCustomFieldValues(
           options,
-          getDefaultType(),
+          defaultType,
           globalOptions.profile as string
         ),
       });

@@ -241,6 +241,16 @@ export type UnitType = Partial<OpenAPIUnitType> & {
   name: string;
 };
 
+export interface SwitchbackCluster {
+  id: number;
+  name: string;
+  description: string;
+  archived: boolean;
+  configuration_frozen?: boolean;
+  unit_types?: Array<{ unit_type_id: number; attribute_path: string }>;
+  goals?: Array<{ goal_id: number; property_path: string | null }>;
+}
+
 export type ApiKey = Partial<OpenAPIApiKey> & {
   id: ApiKeyId;
 };
@@ -299,6 +309,7 @@ export interface CustomSectionField {
   custom_section?: {
     type?: string;
     archived?: boolean;
+    title?: string;
   };
 }
 

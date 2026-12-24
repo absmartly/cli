@@ -2,9 +2,11 @@ import type { APIClient } from '../../api-client/api-client.js';
 import type { CommandResult } from '../types.js';
 import type { Experiment } from '../../lib/api/types.js';
 import type { ExperimentId } from '../../lib/api/branded-types.js';
-import { experimentToMarkdown } from '../../api-client/template/serializer.js';
-import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
+import {
+  parseExperimentMarkdown,
+  type ExperimentTemplate,
+} from '../../api-client/template/parser.js';
+import { buildPayloadFromStored, templateOfStored } from './from-stored.js';
 import { mergeTemplateOverrides } from '../../api-client/template/merge-overrides.js';
 
 export interface CloneExperimentParams {
@@ -25,36 +27,64 @@ export interface CloneExperimentResult {
   type: string | undefined;
 }
 
-export async function buildClonePayload(
+export interface CloneTemplate {
+  experiment: Experiment;
+  /** The template of the source. */
+  base: ExperimentTemplate;
+  /** The template of the clone. */
+  template: ExperimentTemplate;
+}
+
+export async function loadCloneTemplate(
   client: APIClient,
   params: CloneExperimentParams
-): Promise<{ payload: Partial<Experiment>; warnings: string[] }> {
+): Promise<CloneTemplate> {
   const experiment = await client.getExperiment(params.experimentId);
   const hasScreenshots =
     ((experiment.variant_screenshots as unknown[] | undefined)?.length ?? 0) > 0;
-  const md = await experimentToMarkdown(experiment, {
-    apiEndpoint: params.apiEndpoint,
-    ...(hasScreenshots && params.apiKey
-      ? {
-          apiKey: params.apiKey,
-          screenshotsDir: '.screenshots',
-        }
-      : {}),
-  });
+  const base = await templateOfStored(
+    experiment,
+    { defaultType: params.defaultType },
+    {
+      apiEndpoint: params.apiEndpoint,
+      ...(hasScreenshots && params.apiKey
+        ? {
+            apiKey: params.apiKey,
+            screenshotsDir: '.screenshots',
+          }
+        : {}),
+    }
+  );
 
-  let template = parseExperimentMarkdown(md);
-
+  let template = { ...base };
   if (params.overrideContent) {
-    const overrideTemplate = parseExperimentMarkdown(params.overrideContent);
+    const overrideTemplate = parseExperimentMarkdown(params.overrideContent, {
+      defaultType: template.type ?? params.defaultType,
+      omitDefaults: true,
+    });
     template = mergeTemplateOverrides(template, overrideTemplate);
   }
 
   if (params.name) template.name = params.name;
   if (params.displayName) template.display_name = params.displayName;
   template.state = params.state ?? 'created';
+  return { experiment, base, template };
+}
 
-  const result = await buildPayloadFromTemplate(client, template, params.defaultType);
-  return { payload: result.payload as Partial<Experiment>, warnings: result.warnings };
+export async function buildClonePayload(
+  client: APIClient,
+  params: CloneExperimentParams,
+  source?: CloneTemplate
+): Promise<{ payload: Partial<Experiment>; warnings: string[] }> {
+  const { experiment, base, template } = source ?? (await loadCloneTemplate(client, params));
+  const { payload, warnings } = await buildPayloadFromStored(
+    client,
+    experiment,
+    base,
+    template,
+    params.defaultType
+  );
+  return { payload: payload as Partial<Experiment>, warnings };
 }
 
 export async function cloneExperiment(

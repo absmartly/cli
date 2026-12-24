@@ -1,3 +1,4 @@
+import { importCommand } from './import.js';
 import { Command } from 'commander';
 import { addFieldProjectionHelp } from '../../lib/utils/api-helper.js';
 import { listCommand } from './list.js';
@@ -38,6 +39,7 @@ const subcommands = [
   analyzeCommand,
   searchCommand,
   createCommand,
+  importCommand,
   cloneCommand,
   updateCommand,
   startCommand,

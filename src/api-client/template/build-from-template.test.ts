@@ -25,6 +25,10 @@ function stubClient() {
     ),
     listTeams: vi.fn().mockResolvedValue([]),
     listExperimentTags: vi.fn().mockResolvedValue([]),
+    searchHoldouts: vi.fn(async (q: string) =>
+      q === 'Global' ? [{ id: 30, name: 'Global' }] : []
+    ),
+    listSwitchbackClusters: vi.fn().mockResolvedValue([{ id: 7, name: 'Store' }]),
   };
   return client;
 }
@@ -104,5 +108,101 @@ owners: ["42", bob@example.com, Ann Lee, "Bob Ho <bob@example.com>"]
       )
     ).rejects.toThrow(/101 distinct names need a search; the limit is 100/);
     expect(client.listMetrics).not.toHaveBeenCalled();
+  });
+
+  it('fetches switchback clusters only for switchback templates', async () => {
+    const unit = await build(`---
+name: exp
+---
+`);
+    expect(unit.client.listSwitchbackClusters).not.toHaveBeenCalled();
+
+    const sb = await build(`---
+name: sb
+randomization_type: switchback
+switchback_cluster: Store
+switchback_period: 6h
+switchback_duration: 144h
+switchback_burn_in: 30m
+---
+`);
+    expect(sb.client.listSwitchbackClusters).toHaveBeenCalledWith({ search: 'Store' });
+    expect(sb.payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
+  });
+
+  it('resolves holdout participation refs with the client', async () => {
+    const { payload, client } = await build(`---
+name: exp
+holdout_participation:
+  - Global:out
+  - "12:in"
+---
+`);
+    expect(client.searchHoldouts.mock.calls.map(([r]) => r)).toEqual(['Global']);
+    expect(payload.holdout_participation).toEqual([
+      { holdout_experiment_id: 30, mode: 'out' },
+      { holdout_experiment_id: 12, mode: 'in' },
+    ]);
+  });
+
+  it('includes deactivated owners and archived clusters only when building for an import', async () => {
+    const md = `---
+name: sb
+owners: [ann@example.com]
+randomization_type: switchback
+switchback_cluster: Store
+switchback_period: 6h
+switchback_duration: 144h
+switchback_burn_in: 30m
+---
+`;
+    const client = stubClient();
+    await buildPayloadFromTemplate(client as unknown as APIClient, parseExperimentMarkdown(md));
+    expect(client.listUsers).toHaveBeenCalledWith({ search: 'ann@example.com' });
+    expect(client.listSwitchbackClusters).toHaveBeenCalledWith({ search: 'Store' });
+
+    const importClient = stubClient();
+    await buildPayloadFromTemplate(
+      importClient as unknown as APIClient,
+      parseExperimentMarkdown(md),
+      'test',
+      { forImport: true }
+    );
+    expect(importClient.listUsers).toHaveBeenCalledWith({
+      search: 'ann@example.com',
+      includeArchived: true,
+    });
+    expect(importClient.listSwitchbackClusters).toHaveBeenCalledWith({
+      search: 'Store',
+      archived: true,
+    });
+  });
+});
+
+describe('archived records outside an import', () => {
+  it('lists only active applications and unit types', async () => {
+    const { client } = await build('---\nname: exp\nunit_type: user_id\n---\n');
+    expect(client.listUnitTypes).toHaveBeenCalledWith(undefined);
+    expect(client.listApplications).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe('unquoted numeric references', () => {
+  it('are read as IDs, or as names for tags', async () => {
+    const client = stubClient();
+    client.listExperimentTags.mockResolvedValue([{ id: 3, tag: '7' }]);
+    const { payload, warnings } = await buildPayloadFromTemplate(
+      client as unknown as APIClient,
+      parseExperimentMarkdown(
+        '---\nname: exp\nprimary_metric: 7\nsecondary_metrics: [8]\nguardrail_metrics: [9]\nowners: [7]\ntags: [7]\n---\n'
+      )
+    );
+    expect(payload).toMatchObject({
+      primary_metric: { metric_id: 7 },
+      secondary_metrics: [{ metric_id: 8 }, { metric_id: 9 }],
+      owners: [{ user_id: 7 }],
+      experiment_tags: [{ experiment_tag_id: 3 }],
+    });
+    expect(warnings).toEqual([]);
   });
 });

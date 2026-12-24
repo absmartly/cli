@@ -1,5 +1,8 @@
 import { readFileSync } from 'fs';
-import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
+import {
+  parseExperimentMarkdown,
+  type ParseTemplateOptions,
+} from '../../api-client/template/parser.js';
 
 export type { VariantTemplate, ExperimentTemplate } from '../../api-client/template/parser.js';
 export { parseExperimentMarkdown } from '../../api-client/template/parser.js';
@@ -26,7 +29,7 @@ export function readTemplateFile(filePath: string): string {
   }
 }
 
-export function parseExperimentFile(filePath: string) {
+export function parseExperimentFile(filePath: string, options?: ParseTemplateOptions) {
   const content = readTemplateFile(filePath);
-  return parseExperimentMarkdown(content);
+  return parseExperimentMarkdown(content, options);
 }

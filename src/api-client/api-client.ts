@@ -6,6 +6,15 @@ import type { ExperimentInput } from './experiment-transform.js';
 import { resolveBySearch } from './payload/search-resolver.js';
 import { resolveByName } from './payload/resolver.js';
 import { stripApiVersionPath } from '../lib/utils/url.js';
+import {
+  DEFAULT_ANALYSIS_TYPE,
+  DEFAULT_REQUIRED_ALPHA,
+  DEFAULT_REQUIRED_POWER,
+  DEFAULT_FUTILITY_TYPE,
+  DEFAULT_MIN_ANALYSIS_INTERVAL,
+  DEFAULT_FIRST_ANALYSIS_INTERVAL,
+  DEFAULT_MAX_DURATION_INTERVAL,
+} from './payload/defaults.js';
 import { ExperimentId } from './types.js';
 import type {
   Experiment,
@@ -19,6 +28,7 @@ import type {
   Application,
   Environment,
   UnitType,
+  SwitchbackCluster,
   Note,
   ExperimentTag,
   GoalTag,
@@ -252,6 +262,23 @@ export class APIClient {
     return this.validateEntityResponse<Experiment>(response, 'experiment', 'createExperiment');
   }
 
+  async importExperiment(data: Record<string, unknown>): Promise<{
+    ok: true;
+    experiment: Experiment;
+    experiment_note?: unknown;
+    errors?: string[];
+  }> {
+    const response = await this.request('POST', '/experiments/import', { data });
+    this.validateOkResponse(response, 'importExperiment');
+    this.validateEntityResponse<Experiment>(response, 'experiment', 'importExperiment');
+    return response.data as {
+      ok: true;
+      experiment: Experiment;
+      experiment_note?: unknown;
+      errors?: string[];
+    };
+  }
+
   async updateExperiment(
     id: ExperimentId,
     changes: Partial<ExperimentInput>,
@@ -340,18 +367,22 @@ export class APIClient {
         data.group_sequential_min_analysis_interval = null;
         data.group_sequential_first_analysis_interval = null;
         data.group_sequential_max_duration_interval = null;
+        data.fully_sequential_max_duration_interval = null;
+        data.secondary_metric_analysis_type = null;
         data.minimum_detectable_effect = null;
         data.baseline_primary_metric_mean = null;
         data.baseline_primary_metric_stdev = null;
         data.baseline_participants_per_day = null;
       } else if (dbType === 'test' && !data.analysis_type) {
-        data.analysis_type = 'group_sequential';
-        data.required_alpha = '0.1';
-        data.required_power = '0.8';
-        data.group_sequential_futility_type = 'binding';
-        data.group_sequential_min_analysis_interval = '1d';
-        data.group_sequential_first_analysis_interval = '7d';
-        data.group_sequential_max_duration_interval = '6w';
+        data.analysis_type = DEFAULT_ANALYSIS_TYPE;
+        data.required_alpha = DEFAULT_REQUIRED_ALPHA;
+        data.required_power = DEFAULT_REQUIRED_POWER;
+        data.group_sequential_futility_type = DEFAULT_FUTILITY_TYPE;
+        data.group_sequential_min_analysis_interval = DEFAULT_MIN_ANALYSIS_INTERVAL;
+        data.group_sequential_first_analysis_interval = DEFAULT_FIRST_ANALYSIS_INTERVAL;
+        // The backend rejects a max duration next to an MDE.
+        if (!data.minimum_detectable_effect)
+          data.group_sequential_max_duration_interval = DEFAULT_MAX_DURATION_INTERVAL;
       }
     }
 
@@ -600,6 +631,11 @@ export class APIClient {
     this.validateOkResponse(response, 'requestExperimentUpdate');
   }
 
+  /** Holdouts whose name matches `query` (search is a substring match). */
+  async searchHoldouts(query: string, items = 50): Promise<Experiment[]> {
+    return this.listExperiments({ search: query, type: 'holdout', items });
+  }
+
   async searchExperiments(query: string, items = 50): Promise<Experiment[]> {
     return this.listExperiments({ search: query, items });
   }
@@ -689,12 +725,21 @@ export class APIClient {
     return this.validateEntityResponse<Goal>(response, 'goal', 'getGoal');
   }
 
-  async createGoal(data: Partial<Goal>): Promise<Goal> {
+  async createGoal(
+    data: Partial<Goal> & {
+      switchback_clusters?: Array<{ switchback_cluster_id: number; property_path: string }>;
+    }
+  ): Promise<Goal> {
     const response = await this.request('POST', '/goals', { data });
     return this.validateEntityResponse<Goal>(response, 'goal', 'createGoal');
   }
 
-  async updateGoal(id: GoalId, data: Partial<Goal>): Promise<Goal> {
+  async updateGoal(
+    id: GoalId,
+    data: Partial<Goal> & {
+      switchback_clusters?: Array<{ switchback_cluster_id: number; property_path: string }>;
+    }
+  ): Promise<Goal> {
     const response = await this.request('PUT', `/goals/${id}`, { data: { data } });
     return this.validateEntityResponse<Goal>(response, 'goal', 'updateGoal');
   }
@@ -754,7 +799,11 @@ export class APIClient {
     } = {}
   ): Promise<Team[]> {
     const params: Record<string, string> = {};
-    if (options.includeArchived || options.archived) params.include_archived = '1';
+    if (options.includeArchived || options.archived) {
+      params.include_archived = '1';
+      // The name the backend's list route reads.
+      params.archived = '1';
+    }
     if (options.items !== undefined) params.items = String(options.items);
     if (options.page !== undefined) params.page = String(options.page);
     if (options.search) params.search = options.search;
@@ -799,7 +848,11 @@ export class APIClient {
       items: String(options.items ?? 100),
       page: String(options.page ?? 1),
     };
-    if (options.includeArchived) params.include_archived = '1';
+    if (options.includeArchived) {
+      params.include_archived = '1';
+      // The name the backend's list route reads.
+      params.archived = '1';
+    }
     if (options.search) params.search = options.search;
     if (options.sort) params.sort = options.sort;
     if (options.sort_asc !== undefined) params.sort_asc = String(options.sort_asc);
@@ -1896,6 +1949,65 @@ export class APIClient {
     await this.request('PUT', `/unit_types/${id}/archive`, { data: { archive: !unarchive } });
   }
 
+  async listSwitchbackClusters(
+    options: {
+      items?: number;
+      page?: number;
+      search?: string;
+      archived?: boolean;
+      ids?: string;
+      sort?: string;
+      asc?: boolean;
+      desc?: boolean;
+    } = {}
+  ): Promise<SwitchbackCluster[]> {
+    const { items, page, search, archived, ids, sort, asc, desc } = options;
+    const response = await this.request('GET', '/switchback_clusters', {
+      params: {
+        items,
+        page,
+        search,
+        ids,
+        sort,
+        sort_asc: asc ? 'true' : desc ? 'false' : undefined,
+        // This endpoint names the flag include_archived (SwitchbackClusterController).
+        include_archived: archived ? 'true' : undefined,
+      },
+    });
+    return this.validateListResponse<SwitchbackCluster>(
+      response,
+      'switchback_clusters',
+      'listSwitchbackClusters'
+    );
+  }
+
+  async getSwitchbackCluster(id: number): Promise<SwitchbackCluster> {
+    const response = await this.request('GET', `/switchback_clusters/${id}`);
+    return this.validateEntityResponse<SwitchbackCluster>(
+      response,
+      'switchback_cluster',
+      'getSwitchbackCluster'
+    );
+  }
+
+  async createSwitchbackCluster(data: {
+    name: string;
+    description: string;
+  }): Promise<SwitchbackCluster> {
+    const response = await this.request('POST', '/switchback_clusters', { data });
+    return this.validateEntityResponse<SwitchbackCluster>(
+      response,
+      'switchback_cluster',
+      'createSwitchbackCluster'
+    );
+  }
+
+  async archiveSwitchbackCluster(id: number, unarchive = false): Promise<void> {
+    await this.request('PUT', `/switchback_clusters/${id}/archive`, {
+      data: { archive: !unarchive },
+    });
+  }
+
   async listAnnotations(experimentId?: ExperimentId): Promise<unknown[]> {
     const params: Record<string, string | number> = {};
     if (experimentId !== undefined) params.experiment_id = experimentId;
@@ -2056,8 +2168,11 @@ export class APIClient {
     this.validateOkResponse(response, 'deleteCorsOrigin');
   }
 
-  async listDatasources(options: { items?: number; page?: number } = {}): Promise<unknown[]> {
+  async listDatasources(
+    options: { items?: number; page?: number; search?: string } = {}
+  ): Promise<unknown[]> {
     const params: Record<string, string> = {};
+    if (options.search) params.search = options.search;
     if (options.items !== undefined) params.items = String(options.items);
     if (options.page !== undefined) params.page = String(options.page);
     const response = await this.request('GET', '/datasources', { params });

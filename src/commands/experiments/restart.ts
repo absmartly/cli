@@ -6,19 +6,18 @@ import {
   printResult,
   withErrorHandling,
 } from '../../lib/utils/api-helper.js';
-import { experimentToMarkdown } from '../../api-client/template/serializer.js';
-import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { readTemplateFile } from '../../lib/template/parser.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentIdOrName } from './resolve-id.js';
 import { getDefaultType } from './default-type.js';
 import { registerCustomFieldOptions, extractCustomFieldValues } from './custom-field-options.js';
+import { buildPayloadFromStored, templateOfStored } from '../../core/experiments/from-stored.js';
 import {
   validateRestartParams,
   buildRestartChanges,
   restartExperiment,
+  restartTargetType,
   VALID_RESTART_REASONS,
   VALID_RESTART_TYPES,
 } from '../../core/experiments/restart.js';
@@ -64,24 +63,20 @@ restartCommand.action(
     let changes: Partial<ExperimentInput> | undefined;
 
     if (options.interactive) {
+      const targetType = restartTargetType(options.asType, getDefaultType());
       const experiment = await client.getExperiment(id);
-      const md = await experimentToMarkdown(experiment);
-      const template = parseExperimentMarkdown(md);
-      const edited = await runInteractiveEditor(
-        client,
-        template,
-        options.asType || getDefaultType()
-      );
+      // The source has its own type, which --as-type replaces.
+      const base = await templateOfStored(experiment, {
+        type: options.asType ? targetType : undefined,
+        defaultType: targetType,
+      });
+      const edited = await runInteractiveEditor(client, structuredClone(base), targetType);
       if (!edited) return;
-      const result = await buildPayloadFromTemplate(
-        client,
-        edited,
-        options.asType || getDefaultType()
-      );
+      const result = await buildPayloadFromStored(client, experiment, base, edited, targetType);
       for (const warning of result.warnings) {
         console.log(chalk.yellow(`Warning: ${warning}`));
       }
-      changes = result.payload as Partial<ExperimentInput>;
+      changes = result.changes as Partial<ExperimentInput>;
     } else {
       const built = await buildRestartChanges(client, params);
       for (const warning of built.warnings) {

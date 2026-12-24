@@ -3,11 +3,17 @@ import type { ExperimentId } from '../../lib/api/branded-types.js';
 import type { CommandResult } from '../types.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.js';
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { withStoredFieldValues } from './from-stored.js';
+import { buildTemplateChanges } from './template-changes.js';
+import {
+  analysisTypeResetFields,
+  groupSequentialDefaultsFor,
+  withAnalysisReset,
+} from '../../api-client/payload/analysis.js';
 
 export interface UpdateExperimentParams {
   experimentId: ExperimentId;
@@ -47,6 +53,27 @@ export async function buildUpdateChanges(
   const changes: Partial<ExperimentInput> & Record<string, unknown> = {};
   const warnings: string[] = [];
 
+  let filePayload: Record<string, unknown> = {};
+  let fileSetsAnalysisType = false;
+  let fileFields: string[] = [];
+  if (params.templateContent) {
+    const template = parseExperimentMarkdown(params.templateContent, {
+      defaultType: params.defaultType,
+    });
+    const resolved = await buildTemplateChanges(
+      client,
+      params.experimentId,
+      template,
+      params.defaultType,
+      params.analysisType
+    );
+    warnings.push(...resolved.warnings);
+    fileFields = Object.keys(template.custom_fields ?? {}).map((title) => title.toLowerCase());
+    filePayload = resolved.payload;
+    fileSetsAnalysisType =
+      Boolean(template.analysis_type) && filePayload.analysis_type !== undefined;
+  }
+
   if (params.name !== undefined) changes.name = params.name;
   if (params.displayName !== undefined) changes.display_name = params.displayName;
   if (params.state !== undefined) changes.state = params.state;
@@ -57,7 +84,27 @@ export async function buildUpdateChanges(
       .split(',')
       .map((p: string) => parseInt(p.trim(), 10))
       .join('/');
-  if (params.analysisType) changes.analysis_type = params.analysisType;
+  // Resets belong to the type that is sent, so skip them when the file sets it.
+  if (params.analysisType && !fileSetsAnalysisType) {
+    Object.assign(changes, analysisTypeResetFields(params.analysisType));
+    changes.analysis_type = params.analysisType;
+    if (params.analysisType === 'group_sequential') {
+      const stored = await client.getExperiment(params.experimentId);
+      if (stored.analysis_type !== 'group_sequential') {
+        const defaults = groupSequentialDefaultsFor(stored as Record<string, unknown>, {
+          ...changes,
+          ...filePayload,
+        });
+        Object.assign(changes, defaults);
+        // The backend rejects an MDE together with a max duration, so a
+        // default max duration clears any MDE set since the read (as the
+        // template path does in withAnalysisReset).
+        if (defaults.group_sequential_max_duration_interval !== undefined) {
+          changes.minimum_detectable_effect = null;
+        }
+      }
+    }
+  }
   if (params.requiredAlpha) changes.required_alpha = params.requiredAlpha;
   if (params.requiredPower) changes.required_power = params.requiredPower;
   if (params.baselineParticipants)
@@ -135,25 +182,31 @@ export async function buildUpdateChanges(
     changes.variant_screenshots = screenshotEntries as ExperimentInput['variant_screenshots'];
   }
 
-  if (params.customFieldValues && Object.keys(params.customFieldValues).length > 0) {
+  // A field in the file wins over its flag.
+  const flagFields = Object.entries(params.customFieldValues ?? {}).filter(
+    ([title]) => !fileFields.includes(title.toLowerCase())
+  );
+  if (flagFields.length > 0) {
     const fieldValues = await resolveCustomFieldValues(client, {
-      customFieldValues: params.customFieldValues,
+      customFieldValues: Object.fromEntries(flagFields),
       defaultType: params.defaultType,
     });
     if (Object.keys(fieldValues).length > 0) {
+      const others =
+        (filePayload.custom_section_field_values as Record<string, unknown> | undefined) ??
+        withStoredFieldValues(
+          await client.getExperiment(params.experimentId),
+          {},
+          params.defaultType
+        );
+      const values = { ...others, ...fieldValues };
       changes.custom_section_field_values =
-        fieldValues as ExperimentInput['custom_section_field_values'];
+        values as ExperimentInput['custom_section_field_values'];
+      if (filePayload.custom_section_field_values) filePayload.custom_section_field_values = values;
     }
   }
 
-  if (params.templateContent) {
-    const template = parseExperimentMarkdown(params.templateContent);
-    const resolved = await buildPayloadFromTemplate(client, template, params.defaultType);
-    warnings.push(...resolved.warnings);
-    for (const [key, value] of Object.entries(resolved.payload)) {
-      changes[key] = value;
-    }
-  }
+  Object.assign(changes, withAnalysisReset(filePayload));
 
   return { changes, warnings };
 }

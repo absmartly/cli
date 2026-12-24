@@ -393,6 +393,7 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
         http.get(`${BASE_URL}/teams`, ({ request }) => {
           const params = new URL(request.url).searchParams;
           expect(params.get('include_archived')).toBe('1');
+          expect(params.get('archived')).toBe('1');
           return HttpResponse.json({ teams: [] });
         })
       );
@@ -439,6 +440,25 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
     });
   });
 
+  it.each(['teams', 'users'] as const)(
+    'should not ask for archived %s unless requested',
+    async (route) => {
+      const queries: string[][] = [];
+      server.use(
+        http.get(`${BASE_URL}/${route}`, ({ request }) => {
+          queries.push([...new URL(request.url).searchParams.keys()]);
+          return HttpResponse.json({ [route]: [] });
+        })
+      );
+      const list = (options?: { includeArchived: boolean }) =>
+        route === 'teams' ? client.listTeams(options) : client.listUsers(options);
+      await list();
+      await list({ includeArchived: false });
+      expect(queries).toHaveLength(2);
+      expect(queries.flat().filter((key) => key.includes('archived'))).toEqual([]);
+    }
+  );
+
   describe('users CRUD', () => {
     it('should list users', async () => {
       server.use(
@@ -481,6 +501,7 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
       );
       await client.listUsers({ includeArchived: true });
       expect(new URL(capturedUrl!).searchParams.get('include_archived')).toBe('1');
+      expect(new URL(capturedUrl!).searchParams.get('archived')).toBe('1');
     });
 
     it('should not send native filter params when omitted', async () => {
@@ -801,6 +822,37 @@ describe.skipIf(isLiveMode)('APIClient core', () => {
         )
       );
       expect((await client.createUnitType({ name: 'device' })).name).toBe('device');
+    });
+  });
+
+  describe('switchback clusters', () => {
+    it('lists, gets, creates and archives clusters', async () => {
+      let archiveBody: unknown;
+      let createBody: unknown;
+      server.use(
+        http.get(`${BASE_URL}/switchback_clusters`, () =>
+          HttpResponse.json({ switchback_clusters: [{ id: 7, name: 'Store' }] })
+        ),
+        http.get(`${BASE_URL}/switchback_clusters/7`, () =>
+          HttpResponse.json({ switchback_cluster: { id: 7, name: 'Store' } })
+        ),
+        http.post(`${BASE_URL}/switchback_clusters`, async ({ request }) => {
+          createBody = await request.json();
+          return HttpResponse.json({ switchback_cluster: { id: 8, name: 'Country' } });
+        }),
+        http.put(`${BASE_URL}/switchback_clusters/7/archive`, async ({ request }) => {
+          archiveBody = await request.json();
+          return HttpResponse.json({ ok: true });
+        })
+      );
+      expect(await client.listSwitchbackClusters()).toEqual([{ id: 7, name: 'Store' }]);
+      expect((await client.getSwitchbackCluster(7)).name).toBe('Store');
+      expect((await client.createSwitchbackCluster({ name: 'Country', description: '' })).id).toBe(
+        8
+      );
+      expect(createBody).toEqual({ name: 'Country', description: '' });
+      await client.archiveSwitchbackCluster(7);
+      expect(archiveBody).toEqual({ archive: true });
     });
   });
 

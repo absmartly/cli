@@ -22,6 +22,24 @@ const baseContext: ResolverContext = {
 };
 
 describe('buildExperimentPayload', () => {
+  it('treats blank analysis settings as not set', async () => {
+    const blank = {
+      name: 'exp',
+      analysis_type: 'group_sequential',
+      minimum_detectable_effect: '5',
+      group_sequential_max_duration_interval: ' ',
+      required_alpha: '\t',
+    } as ExperimentTemplate;
+    const { payload } = await buildExperimentPayload(blank, baseContext);
+    const { payload: unset } = await buildExperimentPayload(
+      { name: 'exp', analysis_type: 'group_sequential', minimum_detectable_effect: '5' },
+      baseContext
+    );
+    expect(payload).toEqual(unset);
+    expect(payload.minimum_detectable_effect).toBe('5');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
   it('should build minimal payload with defaults', async () => {
     const template: ExperimentTemplate = { name: 'my_exp' };
     const { payload } = await buildExperimentPayload(template, baseContext);
@@ -307,7 +325,9 @@ describe('buildExperimentPayload', () => {
           { name: 'exp', owners: usersOf(n).map((u) => u.email) },
           { ...baseContext, users: usersOf(n) }
         );
-      await expectLinearAsync(build, 5_000);
+      // The 4n run allocates enough to trigger GC, so a busy runner can slow
+      // one attempt past the bound; the fastest run of each size is compared.
+      await expectLinearAsync(build, 5_000, { attempts: 3 });
       const { payload } = await build(20_000);
       expect((payload.owners as unknown[]).length).toBe(20_000);
     });
@@ -360,6 +380,186 @@ describe('buildExperimentPayload', () => {
     expect(payload.group_sequential_first_analysis_interval).toBe('14d');
     expect(payload.group_sequential_max_duration_interval).toBe('12w');
     expect(payload.group_sequential_analysis_count).toBe('5');
+  });
+
+  it('omits the 6w GST max duration when the template sets an MDE', async () => {
+    const template: ExperimentTemplate = { name: 'exp', minimum_detectable_effect: '5' };
+    const { payload } = await buildExperimentPayload(template, baseContext);
+    expect(payload.minimum_detectable_effect).toBe('5');
+    expect(payload).not.toHaveProperty('group_sequential_max_duration_interval');
+  });
+
+  it('builds a fully sequential payload without unknown-field warnings', async () => {
+    const template: ExperimentTemplate = {
+      name: 'exp',
+      analysis_type: 'fully_sequential',
+      secondary_metric_analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    };
+    const { payload, warnings } = await buildExperimentPayload(template, baseContext);
+    expect(warnings).toEqual([]);
+    expect(payload.analysis_type).toBe('fully_sequential');
+    expect(payload.secondary_metric_analysis_type).toBe('fully_sequential');
+    expect(payload.fully_sequential_max_duration_interval).toBe('8w');
+    expect(Object.keys(payload).some((k) => k.startsWith('group_sequential_'))).toBe(false);
+    expect(payload).not.toHaveProperty('minimum_detectable_effect');
+  });
+
+  describe('switchback', () => {
+    const sbContext: ResolverContext = {
+      ...baseContext,
+      switchbackClusters: [{ id: 7, name: 'Store' }],
+    };
+    const sbTemplate: ExperimentTemplate = {
+      name: 'sb',
+      application: 'web',
+      guardrail_metrics: ['clicks'],
+      randomization_type: 'switchback',
+      switchback_cluster: 'Store',
+      switchback_cluster_values: ['s-01', 's-02'],
+      switchback_period: '6h',
+      switchback_duration: '144h',
+      switchback_burn_in: '30m',
+      switchback_burn_out: '0m',
+      switchback_carryover: '15m',
+      switchback_estimand: 'event_weighted',
+    };
+
+    it('builds a switchback body without unknown-field warnings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(sbTemplate, sbContext);
+      expect(warnings).toEqual([]);
+      expect(payload).toMatchObject({
+        randomization_type: 'switchback',
+        switchback_cluster: { switchback_cluster_id: 7 },
+        switchback_cluster_values: ['s-01', 's-02'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+        switchback_burn_out: '0m',
+        switchback_carryover: '15m',
+        switchback_estimand: 'event_weighted',
+        switchback_design_type: 'balanced_block',
+        analysis_type: 'fixed_horizon',
+        percentage_of_traffic: 100,
+      });
+      for (const key of ['unit_type', 'audience', 'audience_strict', 'percentages']) {
+        expect(payload).not.toHaveProperty(key);
+      }
+      expect(Object.keys(payload).some((k) => k.startsWith('group_sequential_'))).toBe(false);
+    });
+
+    it('accepts comma-separated cluster values from a body section', async () => {
+      const { payload } = await buildExperimentPayload(
+        { ...sbTemplate, switchback_cluster_values: 's-01, s-02' as unknown as string[] },
+        sbContext
+      );
+      expect(payload.switchback_cluster_values).toEqual(['s-01', 's-02']);
+    });
+
+    it('ignores an explicit unit type and audience with warnings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(
+        { ...sbTemplate, unit_type: 'no_such_unit', audience: '{"filter":[{"and":[]}]}' },
+        sbContext
+      );
+      expect(payload).not.toHaveProperty('unit_type');
+      expect(payload).not.toHaveProperty('audience');
+      expect(warnings).toEqual([
+        'unit_type is ignored for switchback experiments; the unit type comes from the switchback cluster',
+        'audience is ignored for switchback experiments',
+      ]);
+    });
+
+    it('rejects switchback keys on a unit-randomized experiment', async () => {
+      await expect(
+        buildExperimentPayload({ name: 'exp', switchback_period: '6h' }, sbContext)
+      ).rejects.toThrow(/randomization_type: switchback/);
+    });
+  });
+
+  describe('holdout', () => {
+    it('builds a holdout from template keys with values as body-section strings', async () => {
+      const { payload, warnings } = await buildExperimentPayload(
+        {
+          name: 'ho',
+          type: 'holdout',
+          unit_type: 'user_id',
+          percentages: '50/50',
+          variants: [],
+          holdout_type: 'all_full_on',
+          holdout_percentage: '3' as unknown as number,
+          holdout_duration_months: '12' as unknown as number,
+          holdout_restart_automatically: 'true' as unknown as boolean,
+          holdout_inclusion: 'opt_in',
+        },
+        baseContext
+      );
+      expect(warnings).toEqual([]);
+      expect(payload).toMatchObject({
+        type: 'holdout',
+        percentages: '3/3/94',
+        nr_variants: 3,
+        holdout_type: 'all_full_on',
+        holdout_duration_months: 12,
+        holdout_restart_automatically: true,
+        holdout_inclusion: 'opt_in',
+        unit_type: { unit_type_id: 1 },
+      });
+      expect(payload).not.toHaveProperty('analysis_type');
+    });
+
+    it('reads holdout_duration_months none as run until stopped', async () => {
+      const { payload } = await buildExperimentPayload(
+        {
+          name: 'ho',
+          type: 'holdout',
+          holdout_type: 'full',
+          holdout_percentage: 5,
+          holdout_duration_months: 'none' as unknown as number,
+        },
+        baseContext
+      );
+      expect(payload.holdout_duration_months).toBeNull();
+    });
+
+    it('rejects holdout keys on a non-holdout experiment', async () => {
+      await expect(
+        buildExperimentPayload({ name: 'exp', holdout_type: 'full' }, baseContext)
+      ).rejects.toThrow(/only apply to type: holdout/);
+    });
+
+    it('writes resolved holdout participation on a test', async () => {
+      const { payload } = await buildExperimentPayload(
+        { name: 'exp', holdout_participation: ['Global:out'] },
+        { ...baseContext, holdoutIds: new Map([['Global', 30]]) }
+      );
+      expect(payload.holdout_participation).toEqual([{ holdout_experiment_id: 30, mode: 'out' }]);
+    });
+  });
+
+  it('warns that the timeline and import-only keys are ignored by create', async () => {
+    const template = {
+      name: 'exp',
+      timeline: [{ action: 'create', time: '2024-03-01T09:00:00Z' }],
+      iteration: 2,
+      source: 'legacy',
+    } as ExperimentTemplate;
+    const { payload, warnings } = await buildExperimentPayload(template, baseContext);
+    expect(warnings).toEqual([
+      'Template fields timeline, iteration, source are only used by experiments import and are ignored',
+    ]);
+    for (const key of ['timeline', 'iteration', 'source']) expect(payload).not.toHaveProperty(key);
+  });
+
+  it('does not warn about import-only keys when building for an import', async () => {
+    const template = {
+      name: 'exp',
+      timeline: [{ action: 'create', time: '2024-03-01T09:00:00Z' }],
+      seed: '1',
+    } as ExperimentTemplate;
+    const { warnings } = await buildExperimentPayload(template, baseContext, 'test', {
+      forImport: true,
+    });
+    expect(warnings).toEqual([]);
   });
 
   it('should include minimum_detectable_effect when set', async () => {

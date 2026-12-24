@@ -3,9 +3,18 @@ export interface ResolverContext {
   unitTypes: Array<{ id: number; name: string }>;
   metrics: Array<{ id: number; name: string }>;
   goals: Array<{ id: number; name: string }>;
-  users?: Array<{ id: number; email: string; first_name?: string; last_name?: string }>;
+  users?: Array<{
+    id: number;
+    email: string;
+    first_name?: string;
+    last_name?: string;
+    archived?: boolean;
+  }>;
   teams?: Array<{ id: number; name: string }>;
   experimentTags?: Array<{ id: number; tag: string }>;
+  switchbackClusters?: Array<{ id: number; name: string }>;
+  /** Holdout refs from holdout_participation, resolved to experiment IDs. */
+  holdoutIds?: Map<string, number>;
   customSectionFields?: Array<{
     id: number;
     name?: string;
@@ -13,8 +22,15 @@ export interface ResolverContext {
     type: string;
     default_value?: string;
     archived?: boolean;
-    custom_section?: { type?: string; archived?: boolean };
+    custom_section?: { type?: string; archived?: boolean; title?: string };
   }>;
+}
+
+/** The ID a reference stands for, or undefined when it is a name. */
+export function numericRef(ref: string): number | undefined {
+  const trimmed = ref.trim();
+  const id = parseInt(trimmed, 10);
+  return String(id) === trimmed && !isNaN(id) ? id : undefined;
 }
 
 export function resolveByName<T extends { id: number; name: string }>(
@@ -22,10 +38,11 @@ export function resolveByName<T extends { id: number; name: string }>(
   nameOrId: string,
   entityType: string
 ): T {
-  const trimmed = nameOrId.trim();
-  const asInt = parseInt(trimmed, 10);
+  // YAML reads an unquoted ID as a number.
+  const trimmed = String(nameOrId).trim();
+  const asInt = numericRef(trimmed);
 
-  if (!isNaN(asInt) && String(asInt) === trimmed) {
+  if (asInt !== undefined) {
     const byId = items.find((item) => item.id === asInt);
     if (byId) {
       return byId;
@@ -68,9 +85,9 @@ export function createNameResolver<T extends { id: number; name: string }>(
     else byName.set(key, [item]);
   }
   return (name, label) => {
-    const trimmed = name.trim();
-    const id = parseInt(trimmed, 10);
-    if (!isNaN(id) && String(id) === trimmed) {
+    const trimmed = String(name).trim();
+    const id = numericRef(trimmed);
+    if (id !== undefined) {
       const match = byId.get(id);
       if (match) return match;
     } else {

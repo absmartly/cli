@@ -1,3 +1,5 @@
+import { runInteractiveEditor } from '../../lib/interactive/run.js';
+import { readTemplateFile } from '../../lib/template/parser.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../test/mocks/server.js';
@@ -7,6 +9,12 @@ import { restartCommand } from './restart.js';
 import { getAPIClientFromOptions, getGlobalOptions } from '../../lib/utils/api-helper.js';
 import { resetCommand } from '../../test/helpers/command-reset.js';
 
+vi.mock('../../lib/interactive/run.js', () => ({ runInteractiveEditor: vi.fn() }));
+vi.mock('../../api-client/template/serializer.js', () => ({
+  experimentToMarkdown: vi.fn().mockResolvedValue('---\nname: flag\n---\n'),
+}));
+
+vi.mock('../../lib/template/parser.js', () => ({ readTemplateFile: vi.fn() }));
 vi.mock('../../lib/utils/api-helper.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/utils/api-helper.js')>();
   return { ...actual, getAPIClientFromOptions: vi.fn(), getGlobalOptions: vi.fn() };
@@ -282,6 +290,10 @@ describe('restart command', () => {
 
   const mockClient = {
     resolveExperimentId: vi.fn().mockImplementation((v: string) => Promise.resolve(Number(v))),
+    getExperiment: vi.fn().mockResolvedValue({ id: 42, name: 'flag' }),
+    listApplications: vi.fn().mockResolvedValue([]),
+    listUnitTypes: vi.fn().mockResolvedValue([]),
+    listCustomSectionFields: vi.fn().mockResolvedValue([]),
     restartExperiment: vi.fn().mockResolvedValue({ id: 42, state: 'running' }),
   };
 
@@ -301,6 +313,48 @@ describe('restart command', () => {
     consoleSpy.mockRestore();
     consoleErrorSpy.mockRestore();
     processExitSpy.mockRestore();
+  });
+
+  it('builds feature changes for a type-less file with --as-type feature', async () => {
+    vi.mocked(readTemplateFile).mockReturnValueOnce('---\nname: flag\n---\n');
+    await restartCommand.parseAsync(['42', '--as-type', 'feature', '--from-file', 'flag.md'], {
+      from: 'user',
+    });
+    expect(mockClient.restartExperiment).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({
+        changes: expect.objectContaining({ type: 'feature', name: 'flag' }),
+      })
+    );
+    expect(mockClient.restartExperiment.mock.calls[0]![1].changes).not.toHaveProperty(
+      'analysis_type'
+    );
+  });
+
+  it('opens a type-less interactive restart template as a feature with --as-type', async () => {
+    vi.mocked(runInteractiveEditor).mockResolvedValueOnce(null);
+    await restartCommand.parseAsync(['42', '--as-type', 'feature', '--interactive'], {
+      from: 'user',
+    });
+    expect(runInteractiveEditor).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ type: 'feature' }),
+      'feature'
+    );
+  });
+
+  it('opens an exported feature as a test with --as-type experiment --interactive', async () => {
+    const { experimentToMarkdown } = await import('../../api-client/template/serializer.js');
+    vi.mocked(experimentToMarkdown).mockResolvedValueOnce('---\nname: flag\ntype: feature\n---\n');
+    vi.mocked(runInteractiveEditor).mockResolvedValueOnce(null);
+    await restartCommand.parseAsync(['42', '--as-type', 'experiment', '--interactive'], {
+      from: 'user',
+    });
+    expect(runInteractiveEditor).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ type: 'test' }),
+      'test'
+    );
   });
 
   it('should restart with default options', async () => {

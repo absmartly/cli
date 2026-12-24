@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import { promptAsyncSearch, promptMultiSearch, promptText, promptNavigation } from '../prompts.js';
 import type { Step, StepResult, EditorContext } from '../types.js';
 import type { ExperimentTemplate } from '../../../api-client/template/parser.js';
+import { numericRef } from '../../../api-client/payload/resolver.js';
 
 async function editOwners(current: string[], context: EditorContext): Promise<string[]> {
   const result = [...current];
@@ -88,7 +89,17 @@ export const metadataStep: Step = {
     const owners = await editOwners(template.owners ?? [], context);
 
     const tagItems = context.experimentTags.map((t) => ({ id: t.id, name: t.tag }));
-    const teams = await promptMultiSearch('Teams', context.teams, template.teams ?? []);
+    // A team whose name reads as an ID is given by its ID, as in an export.
+    const teamItems = context.teams.map(({ id, name }) => ({
+      id,
+      name,
+      ref: numericRef(name) === undefined ? name : String(id),
+    }));
+    const currentTeams = (template.teams ?? []).map(String).map((ref) => {
+      const id = numericRef(ref);
+      return teamItems.find((team) => team.id === id)?.ref ?? ref;
+    });
+    const teams = await promptMultiSearch('Teams', teamItems, currentTeams);
     const tags = await promptMultiSearch('Tags', tagItems, template.tags ?? []);
 
     const customFields: Record<string, string> = { ...(template.custom_fields ?? {}) };

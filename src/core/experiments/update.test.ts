@@ -39,6 +39,7 @@ describe('update', () => {
     vi.clearAllMocks();
     mockClient = {
       updateExperiment: vi.fn().mockResolvedValue(undefined),
+      getExperiment: vi.fn().mockResolvedValue({ id: 1, analysis_type: 'group_sequential' }),
       resolveMetrics: vi.fn().mockResolvedValue([{ id: 10 }, { id: 20 }]),
       resolveTeams: vi.fn().mockResolvedValue([{ id: 1 }]),
       resolveTags: vi.fn().mockResolvedValue([{ id: 5 }]),
@@ -93,6 +94,83 @@ describe('update', () => {
       expect(changes.percentage_of_traffic).toBe(50);
       expect(changes.analysis_type).toBe('bayesian');
       expect(changes.audience).toBe('all');
+    });
+
+    it('nulls group_sequential fields and the MDE when switching to fully_sequential', async () => {
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'fully_sequential',
+      });
+      expect(changes.analysis_type).toBe('fully_sequential');
+      expect(changes.group_sequential_max_duration_interval).toBeNull();
+      expect(changes.group_sequential_futility_type).toBeNull();
+      expect(changes.minimum_detectable_effect).toBeNull();
+    });
+
+    it('nulls stored GST fields when a template switches to fully_sequential', async () => {
+      const { buildPayloadFromTemplate } =
+        await import('../../api-client/template/build-from-template.js');
+      const { parseExperimentMarkdown } = await import('../../api-client/template/parser.js');
+      vi.mocked(parseExperimentMarkdown).mockReturnValueOnce({ analysis_type: 'fully_sequential' });
+      vi.mocked(buildPayloadFromTemplate).mockResolvedValueOnce({
+        payload: { analysis_type: 'fully_sequential' },
+        warnings: [],
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        templateContent: '---\nname: x\n---\n',
+      });
+      expect(changes.analysis_type).toBe('fully_sequential');
+      expect(changes.group_sequential_max_duration_interval).toBeNull();
+      expect(changes.minimum_detectable_effect).toBeNull();
+    });
+
+    it('fills group_sequential defaults when switching from fixed_horizon', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'fixed_horizon',
+        minimum_detectable_effect: '5',
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes).toMatchObject({
+        analysis_type: 'group_sequential',
+        group_sequential_futility_type: 'binding',
+        group_sequential_min_analysis_interval: '1d',
+        group_sequential_first_analysis_interval: '7d',
+      });
+      expect(changes).not.toHaveProperty('group_sequential_max_duration_interval');
+    });
+
+    it('clears the MDE when it adds the default max duration', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'fixed_horizon',
+        minimum_detectable_effect: null,
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes.group_sequential_max_duration_interval).toBe('6w');
+      expect(changes).toHaveProperty('minimum_detectable_effect', null);
+    });
+
+    it('keeps stored settings when the experiment is already group_sequential', async () => {
+      mockClient.getExperiment = vi.fn().mockResolvedValue({
+        id: 1,
+        analysis_type: 'group_sequential',
+      });
+      const { changes } = await buildUpdateChanges(mockClient as any, {
+        ...baseParams,
+        analysisType: 'group_sequential',
+      });
+      expect(changes).toEqual({
+        analysis_type: 'group_sequential',
+        fully_sequential_max_duration_interval: null,
+      });
     });
 
     it('maps percentages to slash-separated format', async () => {

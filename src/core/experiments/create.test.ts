@@ -68,7 +68,12 @@ describe('createExperimentFromTemplate', () => {
     expect(template.display_name).toBe('Overridden Name');
   });
 
-  it('should pass defaultType to buildPayloadFromTemplate', async () => {
+  it('sets the default type on a type-less template before building the payload', async () => {
+    const { parseExperimentMarkdown } = await import('../../api-client/template/parser.js');
+    const { parseExperimentMarkdown: parse } = await vi.importActual<
+      typeof import('../../api-client/template/parser.js')
+    >('../../api-client/template/parser.js');
+    vi.mocked(parseExperimentMarkdown).mockImplementationOnce(parse);
     const { buildPayloadFromTemplate } =
       await import('../../api-client/template/build-from-template.js');
     mockClient.createExperiment.mockResolvedValue({ id: 101, name: 'feat', type: 'feature' });
@@ -78,7 +83,11 @@ describe('createExperimentFromTemplate', () => {
       defaultType: 'feature',
     });
 
-    expect(buildPayloadFromTemplate).toHaveBeenCalledWith(mockClient, expect.anything(), 'feature');
+    expect(buildPayloadFromTemplate).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ type: 'feature' }),
+      'feature'
+    );
   });
 
   it('should default to type test when no defaultType', async () => {

@@ -3,8 +3,10 @@ import type { ExperimentId } from '../../lib/api/branded-types.js';
 import type { CommandResult } from '../types.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { withStoredFieldValues } from './from-stored.js';
+import { buildTemplateChanges } from './template-changes.js';
+import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 
 export const VALID_RESTART_REASONS = [
   'hypothesis_rejected',
@@ -24,6 +26,12 @@ export const VALID_RESTART_REASONS = [
 ] as const;
 
 export const VALID_RESTART_TYPES = ['feature', 'experiment'] as const;
+
+/** API type the restarted iteration will have; the CLI and its users say experiment for test. */
+export function restartTargetType(asType: string | undefined, defaultType: string): string {
+  const type = asType || defaultType;
+  return type === 'experiment' ? 'test' : type;
+}
 
 export interface RestartExperimentParams {
   experimentId: ExperimentId;
@@ -64,26 +72,31 @@ export async function buildRestartChanges(
 ): Promise<{ changes: Partial<ExperimentInput> | undefined; warnings: string[] }> {
   let changes: Partial<ExperimentInput> | undefined;
   const warnings: string[] = [];
+  const targetType = restartTargetType(params.asType, params.defaultType);
 
   if (params.templateContent) {
-    const newTemplate = parseExperimentMarkdown(params.templateContent);
-    const result = await buildPayloadFromTemplate(
-      client,
-      newTemplate,
-      params.asType || params.defaultType
-    );
+    const newTemplate = parseExperimentMarkdown(params.templateContent, {
+      // --as-type replaces a type in the file.
+      type: params.asType ? targetType : undefined,
+      defaultType: targetType,
+    });
+    const result = await buildTemplateChanges(client, params.experimentId, newTemplate, targetType);
     warnings.push(...result.warnings);
-    changes = result.payload as Partial<ExperimentInput>;
+    changes = withAnalysisReset(result.payload) as Partial<ExperimentInput>;
   }
 
   if (params.customFieldValues && Object.keys(params.customFieldValues).length > 0) {
     if (!changes) changes = {} as Partial<ExperimentInput>;
     const fieldValues = await resolveCustomFieldValues(client, {
       customFieldValues: params.customFieldValues,
-      defaultType: params.defaultType,
+      defaultType: targetType,
     });
     if (Object.keys(fieldValues).length > 0) {
-      (changes as Record<string, unknown>).custom_section_field_values = fieldValues;
+      (changes as Record<string, unknown>).custom_section_field_values = {
+        ...(changes.custom_section_field_values ??
+          withStoredFieldValues(await client.getExperiment(params.experimentId), {}, targetType)),
+        ...fieldValues,
+      };
     }
   }
 

@@ -33,7 +33,11 @@ export function generateTemplate(context: GeneratorContext, opts: GeneratorOptio
   parts.push('duration_days: 28\n');
   parts.push('timezone: Europe/Lisbon\n\n');
   parts.push('## Traffic\n\n');
-  parts.push('percentages: 50/50\n');
+  parts.push(
+    experimentType === 'holdout'
+      ? 'holdout_type: full\nholdout_percentage: 5\n'
+      : 'percentages: 50/50\n'
+  );
   parts.push('percentage_of_traffic: 100\n\n');
   parts.push('## Unit & Application\n\n');
 
@@ -65,13 +69,28 @@ export function generateTemplate(context: GeneratorContext, opts: GeneratorOptio
 
   parts.push('secondary_metrics:\n  - metric_name_1\n  - metric_name_2\n\n');
   parts.push('guardrail_metrics:\n  - guardrail_metric_1\n\n');
+  parts.push(
+    '<!-- Fully sequential: analysis_type: fully_sequential; fully_sequential_max_duration_interval: 8w; secondary_metric_analysis_type: fixed_horizon -->\n'
+  );
+  parts.push(
+    '<!-- Switchback: randomization_type: switchback; switchback_cluster: Store; switchback_cluster_values: [store-01]; switchback_period: 6h; switchback_duration: 144h; switchback_burn_in: 30m -->\n'
+  );
+  parts.push(
+    '<!-- Optional switchback settings: switchback_burn_out: 0m; switchback_carryover: 30m; switchback_estimand: event_weighted -->\n'
+  );
+  parts.push(
+    '<!-- Holdout: type: holdout; holdout_type: full; holdout_percentage: 5; holdout_duration_months: 6; holdout_restart_automatically: false; holdout_inclusion: opt_out -->\n'
+  );
+  parts.push(
+    '<!-- For historical import, append a ## Timeline section with dated entries (see README). -->\n\n'
+  );
   parts.push('## Variants\n\n');
   parts.push('### variant_0\n\n');
-  parts.push('name: control\n');
+  parts.push(`name: ${experimentType === 'holdout' ? 'held_out' : 'control'}\n`);
   parts.push('config: {"description": "Original version"}\n\n');
   parts.push('---\n\n');
   parts.push('### variant_1\n\n');
-  parts.push('name: treatment\n');
+  parts.push(`name: ${experimentType === 'holdout' ? 'normal' : 'treatment'}\n`);
   parts.push('config: {"description": "New version"}\n\n');
   parts.push('---\n\n');
   parts.push('## Description\n\n');

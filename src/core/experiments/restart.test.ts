@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  buildRestartChanges,
   validateRestartParams,
   restartExperiment,
   VALID_RESTART_REASONS,
@@ -138,6 +139,30 @@ describe('restart', () => {
           reason: 'bad',
         })
       ).rejects.toThrow('Invalid reason');
+    });
+  });
+
+  it('nulls stored GST fields when a restart template switches to fully_sequential', async () => {
+    const { buildPayloadFromTemplate } =
+      await import('../../api-client/template/build-from-template.js');
+    const { parseExperimentMarkdown } = await import('../../api-client/template/parser.js');
+    vi.mocked(parseExperimentMarkdown).mockReturnValueOnce({ analysis_type: 'fully_sequential' });
+    vi.mocked(buildPayloadFromTemplate).mockResolvedValueOnce({
+      payload: { analysis_type: 'fully_sequential' },
+      warnings: [],
+    });
+    const { changes } = await buildRestartChanges(
+      { getExperiment: async () => ({ analysis_type: 'group_sequential' }) } as never,
+      {
+        experimentId: id(1),
+        defaultType: 'test',
+        templateContent: '---\nname: x\n---\n',
+      } as never
+    );
+    expect(changes).toMatchObject({
+      analysis_type: 'fully_sequential',
+      group_sequential_max_duration_interval: null,
+      minimum_detectable_effect: null,
     });
   });
 });

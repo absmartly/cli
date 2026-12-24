@@ -807,3 +807,178 @@ screenshot: ${dataUri}
     });
   });
 });
+
+describe('new experiment designs', () => {
+  it.each([
+    [
+      {
+        analysis_type: 'fully_sequential',
+        secondary_metric_analysis_type: 'fully_sequential',
+        fully_sequential_max_duration_interval: '8w',
+      },
+      {
+        analysis_type: 'fully_sequential',
+        secondary_metric_analysis_type: 'fully_sequential',
+        fully_sequential_max_duration_interval: '8w',
+      },
+    ],
+    [
+      {
+        randomization_type: 'switchback',
+        switchback_cluster_id: 7,
+        switchback_cluster_values: ['001', 'null'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+      },
+      {
+        randomization_type: 'switchback',
+        switchback_cluster: { switchback_cluster_id: 7 },
+        switchback_cluster_values: ['001', 'null'],
+        switchback_period_interval: '6h',
+        switchback_duration_interval: '144h',
+        switchback_burn_in: '30m',
+      },
+    ],
+    [
+      {
+        type: 'holdout',
+        holdout_type: 'full',
+        holdout_duration_months: null,
+        holdout_restart_automatically: false,
+        holdout_inclusion: 'opt_in',
+        percentages: '5/95',
+      },
+      {
+        type: 'holdout',
+        holdout_type: 'full',
+        holdout_duration_months: null,
+        holdout_restart_automatically: false,
+        holdout_inclusion: 'opt_in',
+        percentages: '5/95',
+      },
+    ],
+  ])('round-trips %j', async (fields, expected) => {
+    const markdown = await experimentToMarkdown({ id: 1, name: 'design', ...fields } as Experiment);
+    const { payload, warnings } = await buildExperimentPayload(parseExperimentMarkdown(markdown), {
+      applications: [],
+      unitTypes: [],
+      goals: [],
+      metrics: [],
+      switchbackClusters: [{ id: 7, name: 'Store' }],
+    });
+    expect(payload).toMatchObject(expected);
+    expect(warnings).toEqual([]);
+  });
+});
+
+describe('switchback cluster identity', () => {
+  const clusters = [
+    { id: 1, name: 'Other' },
+    { id: 7, name: '001' },
+  ];
+  it.each([
+    ['ID', { switchback_cluster_id: 7, switchback_cluster: { id: 7, name: '001' } }],
+    ['nested ID', { switchback_cluster: { switchback_cluster_id: 7, name: '001' } }],
+    ['name only', { switchback_cluster: { name: '001' } }],
+  ])('resolves the exported cluster from its %s', async (_, fields) => {
+    const markdown = await experimentToMarkdown({
+      id: 1,
+      name: 'sb',
+      randomization_type: 'switchback',
+      switchback_period_interval: '6h',
+      switchback_duration_interval: '144h',
+      switchback_burn_in: '30m',
+      ...fields,
+    } as unknown as Experiment);
+    const { payload } = await buildExperimentPayload(parseExperimentMarkdown(markdown), {
+      applications: [],
+      unitTypes: [],
+      goals: [],
+      metrics: [],
+      switchbackClusters: clusters,
+    });
+    expect(payload.switchback_cluster).toEqual({ switchback_cluster_id: 7 });
+  });
+
+  it('refuses to export a cluster known only by a name that reads as an ID', async () => {
+    const exported = experimentToMarkdown({
+      id: 1,
+      name: 'sb',
+      randomization_type: 'switchback',
+      switchback_cluster: { name: '7' },
+    } as unknown as Experiment);
+    await expect(exported).rejects.toThrow(/Cannot export switchback cluster "7"/);
+  });
+});
+
+describe('code blocks in custom fields', () => {
+  const field = (title: string, value: string, section = 'Description') => ({
+    value,
+    custom_section_field: { title, custom_section: { title: section } },
+  });
+  const roundTrip = async (...fields: Array<ReturnType<typeof field>>) =>
+    parseExperimentMarkdown(
+      await experimentToMarkdown({
+        id: 1,
+        name: 'exp',
+        variants: [{ variant: 0, name: 'a' }],
+        custom_section_field_values: fields,
+      } as unknown as Experiment)
+    );
+  const quote = '## Variants\n### variant_0\nname: Sample\n```json\n{}\n```';
+
+  it.each([
+    ['````md', '````', '~~~md', '~~~'],
+    ['```', '````', '~~~', '~~~'],
+    ['~~~', '~~~', '~~~', '~~~'],
+  ])('quote template headings after an export (%s)', async (open, close, newOpen, newClose) => {
+    const body = open === '```' ? quote.split('\n').slice(0, 3).join('\n') : quote;
+    const { custom_fields, variants } = await roundTrip(
+      field('Notes', `See:\n${open}\n${body}\n${close}\nDone.`),
+      field('Next', 'x')
+    );
+    expect(custom_fields).toEqual({
+      Notes: `See:\n${newOpen}\n${body}\n${newClose}\nDone.`,
+      Next: 'x',
+    });
+    expect(variants!.map(({ name }) => name)).toEqual(['a']);
+  });
+
+  it('are closed when the text leaves them open', async () => {
+    for (const fence of ['```', '~~~']) {
+      const { custom_fields } = await roundTrip(field('A', `x\n${fence}\ny`), field('B', 'z'));
+      expect(custom_fields).toEqual({ A: `x\n${fence}\ny\n${fence}`, B: 'z' });
+    }
+  });
+
+  it('keep other blocks as they are', async () => {
+    const value = '````\ntext\n```json\n````\n```yaml\n## arm\n```\n```\n### stop\n```';
+    const { custom_fields } = await roundTrip(field('A', value), field('B', 'z'));
+    expect(custom_fields).toEqual({ A: value, B: 'z' });
+  });
+
+  it('hold a lone shorter fence', async () => {
+    const { custom_fields } = await roundTrip(
+      field('A', '````\n```\nname: x\n````'),
+      field('B', 'z')
+    );
+    expect(custom_fields).toEqual({ A: '````\n```\nname: x\n````', B: 'z' });
+  });
+
+  it('keep action headings next to a custom Timeline section', async () => {
+    const { custom_fields } = await roundTrip(
+      field('A', '```\n### stop\n```'),
+      field('Start', 'Next quarter', 'Timeline')
+    );
+    expect(custom_fields).toEqual({ A: '```\n### stop\n```', Start: 'Next quarter' });
+  });
+
+  it('quote headings next to a fence of their own kind', async () => {
+    const { custom_fields } = await roundTrip(
+      field('Notes', '```\n~~~\n## Variants\n```'),
+      field('B', 'z')
+    );
+    expect(custom_fields).toEqual({ Notes: '~~~~\n~~~\n## Variants\n~~~~', B: 'z' });
+  });
+});

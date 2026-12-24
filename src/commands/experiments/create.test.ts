@@ -6,6 +6,10 @@ import { getAPIClientFromOptions, getGlobalOptions } from '../../lib/utils/api-h
 import { DryRunError } from '../../api-client/http-client.js';
 import { resetCommand } from '../../test/helpers/command-reset.js';
 
+import { runInteractiveEditor } from '../../lib/interactive/run.js';
+
+vi.mock('../../lib/interactive/run.js', () => ({ runInteractiveEditor: vi.fn() }));
+
 vi.mock('../../lib/utils/api-helper.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/utils/api-helper.js')>();
   return {
@@ -96,6 +100,68 @@ config: {"color":"blue"}
             { name: 'treatment', variant: 1, config: '{"color":"blue"}' },
           ],
         })
+      );
+    });
+
+    it('creates a type-less file as a feature under the features alias', async () => {
+      writeFileSync(tmpFile, '---\nname: alias-exp\n---\n');
+      const argv = process.argv;
+      process.argv = ['node', 'abs', 'features', 'create'];
+      try {
+        await createCommand.parseAsync(['--from-file', tmpFile], { from: 'user' });
+        expect(mockClient.createExperiment).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'alias-exp', type: 'feature' })
+        );
+        expect(mockClient.createExperiment.mock.calls[0]![0]).not.toHaveProperty('analysis_type');
+      } finally {
+        process.argv = argv;
+      }
+    });
+
+    it('uses the file type in the interactive editor and submitted payload', async () => {
+      writeFileSync(tmpFile, '---\nname: interactive-exp\ntype: feature\n---\n');
+      vi.mocked(runInteractiveEditor).mockImplementationOnce(async (_, initial) => initial);
+
+      await createCommand.parseAsync(['--from-file', tmpFile, '--interactive'], { from: 'user' });
+
+      expect(runInteractiveEditor).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({ type: 'feature' }),
+        'feature'
+      );
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'interactive-exp', type: 'feature' })
+      );
+    });
+
+    it('applies --type when the file sets no type', async () => {
+      writeFileSync(
+        tmpFile,
+        `---\nname: holdout-exp\nholdout_type: full\nholdout_percentage: 5\n---\n`,
+        'utf8'
+      );
+
+      await createCommand.parseAsync(['node', 'test', '--from-file', tmpFile, '--type', 'holdout']);
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'holdout-exp', type: 'holdout' })
+      );
+    });
+
+    it('lets --type win over the file type, with a warning', async () => {
+      writeFileSync(
+        tmpFile,
+        `---\nname: holdout-exp\ntype: test\nholdout_type: full\nholdout_percentage: 5\n---\n`,
+        'utf8'
+      );
+
+      await createCommand.parseAsync(['node', 'test', '--from-file', tmpFile, '--type', 'holdout']);
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'holdout' })
+      );
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining('The template sets type "test"; using "holdout" from --type')
       );
     });
 
@@ -403,6 +469,96 @@ config: ${longConfig}
       expect(call.variants[1]).toEqual({ name: 'b', variant: 1, config: '{}' });
       expect(call.variants[2]).toEqual({ name: 'c', variant: 2, config: '{}' });
     });
+  });
+
+  it('passes switchback and fully sequential flags through to the payload', async () => {
+    (mockClient as Record<string, unknown>).listSwitchbackClusters = vi
+      .fn()
+      .mockResolvedValue([{ id: 7, name: 'Store' }]);
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'sb',
+      '--randomization-type',
+      'switchback',
+      '--switchback-cluster',
+      'Store',
+      '--switchback-cluster-values',
+      'a, b',
+      '--switchback-period',
+      '6h',
+      '--switchback-duration',
+      '144h',
+      '--switchback-burn-in',
+      '30m',
+    ]);
+    const call = mockClient.createExperiment.mock.calls[0][0];
+    expect(call).toMatchObject({
+      randomization_type: 'switchback',
+      switchback_cluster: { switchback_cluster_id: 7 },
+      switchback_cluster_values: ['a', 'b'],
+      analysis_type: 'fixed_horizon',
+    });
+
+    mockClient.createExperiment.mockClear();
+    resetCommand(createCommand);
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'fst',
+      '--analysis-type',
+      'fully_sequential',
+      '--secondary-analysis-type',
+      'fully_sequential',
+      '--fs-max-duration-interval',
+      '8w',
+    ]);
+    expect(mockClient.createExperiment.mock.calls[0][0]).toMatchObject({
+      analysis_type: 'fully_sequential',
+      secondary_metric_analysis_type: 'fully_sequential',
+      fully_sequential_max_duration_interval: '8w',
+    });
+  });
+
+  it('builds a holdout from --type holdout and the holdout flags', async () => {
+    await createCommand.parseAsync([
+      'node',
+      'test',
+      '--name',
+      'ho',
+      '--type',
+      'holdout',
+      '--holdout-type',
+      'full',
+      '--holdout-percentage',
+      '5',
+      '--holdout-duration-months',
+      '6',
+      '--holdout-restart-automatically',
+      '--holdout-inclusion',
+      'opt_in',
+    ]);
+    expect(mockClient.createExperiment.mock.calls[0][0]).toMatchObject({
+      type: 'holdout',
+      percentages: '5/95',
+      holdout_type: 'full',
+      holdout_duration_months: 6,
+      holdout_restart_automatically: true,
+      holdout_inclusion: 'opt_in',
+    });
+  });
+
+  it.each([
+    ['--holdout-percentage', '5.9'],
+    ['--holdout-duration-months', '6junk'],
+    ['--percentage-of-traffic', '50%'],
+  ])('rejects a non-integer %s value instead of truncating it', async (flag, value) => {
+    await expect(
+      createCommand.parseAsync(['node', 'test', '--name', 'ho', flag, value])
+    ).rejects.toThrow(`Invalid integer for ${flag}: "${value}"`);
+    expect(mockClient.createExperiment).not.toHaveBeenCalled();
   });
 
   it('should error when --name is missing without --from-file', async () => {

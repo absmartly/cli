@@ -4,6 +4,8 @@ import {
   buildPayloadFromOptions,
   type CreateFromOptionsInput,
 } from '../../api-client/payload/build-from-options.js';
+import type { SwitchbackInput } from '../../api-client/payload/switchback.js';
+import type { HoldoutInput } from '../../api-client/payload/holdout.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 
@@ -39,6 +41,12 @@ export interface CreateExperimentFromOptionsParams {
   groupSequentialMinAnalysisInterval?: string;
   groupSequentialFirstAnalysisInterval?: string;
   groupSequentialMaxDurationInterval?: string;
+  secondaryMetricAnalysisType?: string;
+  fullySequentialMaxDurationInterval?: string;
+  randomizationType?: string;
+  switchback?: SwitchbackInput;
+  holdout?: HoldoutInput;
+  holdoutParticipation?: string[];
   customFields?: Record<string, string>;
 }
 
@@ -106,6 +114,20 @@ export async function buildCreatePayloadFromOptions(
     ...(params.groupSequentialMaxDurationInterval !== undefined && {
       groupSequentialMaxDurationInterval: params.groupSequentialMaxDurationInterval,
     }),
+    ...(params.secondaryMetricAnalysisType !== undefined && {
+      secondaryMetricAnalysisType: params.secondaryMetricAnalysisType,
+    }),
+    ...(params.fullySequentialMaxDurationInterval !== undefined && {
+      fullySequentialMaxDurationInterval: params.fullySequentialMaxDurationInterval,
+    }),
+    ...(params.randomizationType !== undefined && {
+      randomizationType: params.randomizationType,
+    }),
+    ...(params.switchback !== undefined && { switchback: params.switchback }),
+    ...(params.holdout !== undefined && { holdout: params.holdout }),
+    ...(params.holdoutParticipation !== undefined && {
+      holdoutParticipation: params.holdoutParticipation,
+    }),
     ...(params.customFields !== undefined && { customFields: params.customFields }),
   };
   return buildPayloadFromOptions(input, client);
@@ -136,7 +158,9 @@ export async function createExperimentFromTemplate(
   client: APIClient,
   params: CreateExperimentFromTemplateParams
 ): Promise<CommandResult<CreateExperimentResult>> {
-  const template = parseExperimentMarkdown(params.templateContent);
+  const template = parseExperimentMarkdown(params.templateContent, {
+    defaultType: params.defaultType,
+  });
   if (params.name) template.name = params.name;
   if (params.displayName) template.display_name = params.displayName;
 
