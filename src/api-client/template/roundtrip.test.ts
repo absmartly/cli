@@ -963,20 +963,22 @@ describe('code blocks in custom fields', () => {
       field('A', '````\n```\nname: x\n````'),
       field('B', 'z')
     );
-    expect(custom_fields).toEqual({ A: '~~~\n```\nname: x\n~~~', B: 'z' });
+    expect(custom_fields).toEqual({ A: '````\n```\nname: x\n````', B: 'z' });
   });
 
-  it('quote action headings next to a custom Timeline section', async () => {
+  it('keep action headings next to a custom Timeline section', async () => {
     const { custom_fields } = await roundTrip(
       field('A', '```\n### stop\n```'),
       field('Start', 'Next quarter', 'Timeline')
     );
-    expect(custom_fields).toEqual({ A: '~~~\n### stop\n~~~', Start: 'Next quarter' });
+    expect(custom_fields).toEqual({ A: '```\n### stop\n```', Start: 'Next quarter' });
   });
 
-  it('are refused with the field name when no template can hold them', async () => {
-    await expect(roundTrip(field('Notes', '~~~~\n~~~\n## Variants\n~~~~'))).rejects.toThrow(
-      /Cannot export the code blocks in custom field "Notes" to a template: .*"## Variants"/
+  it('quote headings next to a fence of their own kind', async () => {
+    const { custom_fields } = await roundTrip(
+      field('Notes', '```\n~~~\n## Variants\n```'),
+      field('B', 'z')
     );
+    expect(custom_fields).toEqual({ Notes: '~~~~\n~~~\n## Variants\n~~~~', B: 'z' });
   });
 });

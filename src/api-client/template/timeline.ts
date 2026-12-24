@@ -1,3 +1,5 @@
+import { isFence, pairFences, type Blocks, type Fences } from './fences.js';
+
 export const TIMELINE_ACTIONS = [
   'create',
   'ready',
@@ -46,122 +48,6 @@ const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 export function sectionTitle(line: string): string | undefined {
   const text = line.trim();
   return text.startsWith('## ') && !INDENTED_CODE.test(line) ? text.slice(3).trim() : undefined;
-}
-
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-// Fences with one of these, or with no language, may quote template headings.
-// In any other language a `#` line is a comment.
-const PROSE_LANGUAGES = new Set(['markdown', 'md', 'mdx', 'text', 'txt', 'plain', 'plaintext']);
-
-interface Delimiter {
-  char: '`' | '~';
-  length: number;
-  /** Without an info string: it can close a block as well as open one. */
-  isBare: boolean;
-  isCode: boolean;
-}
-
-function delimiterOf(line: string): Delimiter | undefined {
-  const match = FENCE_OPEN.exec(line.trimEnd());
-  if (!match) return undefined;
-  const fence = match[1]!;
-  const info = match[2]!.trim();
-  if (fence[0] === '`' && info.includes('`')) return undefined;
-  const language = info.split(/\s/, 1)[0]!.toLowerCase();
-  return {
-    char: fence[0] as '`' | '~',
-    length: fence.length,
-    isBare: info === '',
-    isCode: info !== '' && !PROSE_LANGUAGES.has(language),
-  };
-}
-
-/** The fence character of a code fence line, or undefined for any other line. */
-export function fenceChar(line: string): '`' | '~' | undefined {
-  return delimiterOf(line)?.char;
-}
-
-/** True when a fenced block that starts at this line holds code, not quoted Markdown. */
-export function opensCode(line: string): boolean {
-  return delimiterOf(line)?.isCode ?? false;
-}
-
-const closes = (delimiter: Delimiter, open: Delimiter) =>
-  delimiter.isBare && delimiter.char === open.char && delimiter.length >= open.length;
-
-/** The quoted fence that is still open after `delimiter`. */
-const innerAfter = (inner: Delimiter | undefined, delimiter: Delimiter) =>
-  !inner ? delimiter : closes(delimiter, inner) ? undefined : inner;
-
-/** Per line, 0 outside a code block, or the number (from 1) of the line that opens its block. */
-export type Blocks = number[];
-
-export interface Fences {
-  blocks: Blocks;
-  /** Opening line of a block that is never closed. */
-  unclosed: number | undefined;
-  /**
-   * Fences that suggest a stray one, such as one that is never closed, or that
-   * opens a block inside another it could close.
-   */
-  misfits: Set<number>;
-  /** Closing backtick fences longer than their opening one: valid, but rarely meant. */
-  longClosers: Set<number>;
-  /**
-   * Blocks, by number, that quote a fence nothing in them closes. The start of
-   * a ``` block is a normal thing to quote in a `~~~` one, so it does not count.
-   */
-  gapped: Set<number>;
-}
-
-/** Pairs the code fences as Markdown does; an unclosed block runs to the end. */
-export function pairFences(lines: string[]): Fences {
-  const blocks = new Array<number>(lines.length).fill(0);
-  const misfits = new Set<number>();
-  const longClosers = new Set<number>();
-  const gapped = new Set<number>();
-  let swallowing: number | undefined;
-  // Blocks with an unclosed quoted fence or a longer closing one.
-  let odd = 0;
-  let open: (Delimiter & { at: number }) | undefined;
-  // A fence quoted in the open block that no quoted fence closes.
-  let inner: Delimiter | undefined;
-  let innerTilde: Delimiter | undefined;
-  for (const [at, line] of lines.entries()) {
-    const delimiter = delimiterOf(line);
-    if (delimiter && !open) {
-      open = { ...delimiter, at };
-      inner = innerTilde = undefined;
-      blocks[at] = at + 1;
-      continue;
-    }
-    if (!open) continue;
-    blocks[at] = open.at + 1;
-    if (!delimiter) continue;
-    if (closes(delimiter, open)) {
-      if (open.char === '`' ? inner : innerTilde || inner?.char === '~') gapped.add(open.at + 1);
-      // The quoted fence could be the real opener, and this block the stray one.
-      if (open.char === '~' ? innerTilde : inner?.isBare && inner.char === '`')
-        misfits.add(open.at);
-      if (open.char === '`' && innerTilde) swallowing ??= open.at;
-      const isLonger = delimiter.length > open.length;
-      if (isLonger) (delimiter.char === '~' ? misfits : longClosers).add(at);
-      if (inner || isLonger) odd++;
-      open = undefined;
-    } else if (delimiter.char === open.char && delimiter.length >= open.length) {
-      misfits.add(at);
-    } else {
-      inner = innerAfter(inner, delimiter);
-      if (delimiter.char === '~') innerTilde = innerAfter(innerTilde, delimiter);
-    }
-  }
-  if (open) misfits.add(open.at);
-  // One ``` block that holds an unclosed `~~~` is an example. With another odd
-  // block, a stray ``` may have swallowed the start of a `~~~` quote.
-  if (swallowing !== undefined && odd > 1) misfits.add(swallowing);
-  // Either sign alone is a normal example; both together may be shifted pairs.
-  if (gapped.size > 0) for (const at of longClosers) misfits.add(at);
-  return { blocks, unclosed: open?.at, misfits, longClosers, gapped };
 }
 
 /** True for a real calendar date-time in the import endpoint's strict format. */
@@ -309,15 +195,11 @@ export function startsEntry(lines: string[], index: number): boolean {
 /**
  * True when the code fence at `lines[index]` separates an entry's heading or
  * metadata from (more) metadata, which would then be read as note text. When
- * all fences pair up, that is a quoted example instead.
+ * the fences pair up, that is a quoted example instead.
  */
-export function splitsEntry(
-  lines: string[],
-  { misfits, longClosers, gapped }: Fences,
-  index: number
-): boolean {
-  if (misfits.size + longClosers.size + gapped.size === 0) return false;
-  if (!FENCE_OPEN.test(lines[index]!) || metadataAt(lines, index + 1).size === 0) return false;
+export function splitsEntry(lines: string[], fences: Fences, index: number): boolean {
+  if (!fences.isWrong && !fences.hasOdd) return false;
+  if (!isFence(lines[index]!) || metadataAt(lines, index + 1).size === 0) return false;
   if (index > 0 && metadataOf(lines[index - 1]!)) return true;
   let previous = index - 1;
   while (previous >= 0 && lines[previous]!.trim() === '') previous--;
@@ -339,7 +221,7 @@ export function looksLikeTimeline(
   let first = from;
   while (first < to && lines[first]!.trim() === '') first++;
   // A fence before the first entry is an error in parseTimeline.
-  if (first === to || !(FENCE_OPEN.test(lines[first]!) || actionOf(lines[first]!))) return false;
+  if (first === to || !(isFence(lines[first]!) || actionOf(lines[first]!))) return false;
   for (let i = first; i < to; i++) {
     if (!fences.blocks[i] && startsEntry(lines, i)) return true;
     if (splitsEntry(lines, fences, i)) return true;
@@ -419,10 +301,10 @@ export function timelineSectionWarnings(
   const warnings: string[] = [];
   for (const entry of entries) {
     const lines = (entry.note ?? '').split('\n');
-    const { blocks, misfits } = pairFences(lines);
+    const { blocks, isWrong } = pairFences(lines);
     for (const [index, line] of lines.entries()) {
       // With a stray fence, a section may only look quoted.
-      if (blocks[index] && misfits.size === 0) continue;
+      if (blocks[index] && !isWrong) continue;
       const title = sectionTitle(line);
       if (title && titles.has(title.toLowerCase())) {
         warnings.push(

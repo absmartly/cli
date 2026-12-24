@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { pairFences, parseTimeline, isFullTimestamp, timelineSectionWarnings } from './timeline.js';
+import { parseTimeline, isFullTimestamp, timelineSectionWarnings } from './timeline.js';
 import { parseExperimentMarkdown as parseTemplate, type ParseTemplateOptions } from './parser.js';
+import { pairFences } from './fences.js';
 import { experimentToMarkdown } from './serializer.js';
 import type { Experiment } from '../types.js';
 
@@ -414,13 +415,20 @@ time: 2024-03-02T09:00:00Z
     expect(blocks([...block, '```', 'x'])).toEqual([1, 1, 1, 4, 4]);
   });
 
-  it('points out the fences that do not fit', () => {
-    const misfits = (lines: string[]) => [...pairFences(lines).misfits];
-    expect(misfits(['```', 'x', '```', '~~~md', '```json', '~~~'])).toEqual([]);
-    expect(misfits(['```', 'x', '```', '```'])).toEqual([3]);
-    expect(misfits(['~~~', '~~~md', '~~~'])).toEqual([1]);
-    expect(misfits(['~~~', 'x', '~~~~'])).toEqual([2]);
-    expect(misfits(['```', 'x', '````'])).toEqual([]);
+  it('tells wrong fences from odd ones', () => {
+    const facts = (lines: string[]) => {
+      const { byNumber, unclosed, isWrong } = pairFences(lines);
+      return [isWrong, unclosed?.from, [...byNumber.values()].map(({ isOdd }) => isOdd)];
+    };
+    const nested = ['```', 'x', '```', '~~~md', '```js', 'x', '```', '~~~'];
+    expect(facts(nested)).toEqual([false, undefined, [false, false]]);
+    expect(facts(['```', 'x', '```', '```'])).toEqual([true, 3, [false, false]]);
+    expect(facts(['~~~', '~~~md', '~~~'])).toEqual([true, undefined, [false]]);
+    expect(facts(['~~~', 'x', '~~~~', '~~~', '```', '~~~'])).toEqual([
+      false,
+      undefined,
+      [true, true],
+    ]);
   });
 });
 

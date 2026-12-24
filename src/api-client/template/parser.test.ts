@@ -389,10 +389,9 @@ dash-key: e
         parse((n) => '## Variants\n### variant_0\n```yaml\n' + '## x\n'.repeat(n) + '```\n'),
         10_000
       );
+      const quote = '~~~\n## Metrics\n### variant_0\n~~~\n### variant_1\nname: b\n';
       expectLinear(
-        parse((n) =>
-          '## Variants\n~~~\n## Metrics\n### variant_0\n~~~\n### variant_1\nname: b\n'.repeat(n)
-        ),
+        parse((n) => '## Variants\n' + quote.repeat(n)),
         2_500
       );
     });
@@ -645,8 +644,10 @@ describe('a stray code fence', () => {
   it('later in the file makes an earlier quoted Variants an error', () => {
     const quoted = ['~~~', ...audience, '~~~'];
     expect(() => parse([...timeline, ...quoted], true)).not.toThrow();
-    for (const stray of [FENCE, '~~~'])
-      expect(() => parse([...timeline, ...quoted, 'x', stray], true)).toThrow(/does not match/);
+    expect(() => parse([...timeline, ...quoted, 'x', '~~~'], true)).toThrow(
+      /line \d+ is never closed, so it is unclear whether "/
+    );
+    expect(() => parse([...timeline, ...quoted, 'x', FENCE], true)).toThrow(/is never closed/);
   });
 
   it.each([FENCE, '~~~'])('%s before a quoted entry never makes it a real one', (fence) => {
@@ -661,7 +662,7 @@ describe('a stray code fence', () => {
       ['## Audience', `${FENCE}json`, `${FENCE}json`, json, FENCE],
       ['## Audience', `${FENCE}json`, 'prose', json, FENCE, FENCE, 'x'],
     ])
-      expect(() => parse(lines)).toThrow(/stray/);
+      expect(() => parse(lines)).toThrow(/code fence/);
     // As on main, a clear block that is not JSON is sent as-is, with a warning.
     expect(parse(['## Audience', `${FENCE}json`, '{oops', FENCE]).audience).toBe('{oops');
   });

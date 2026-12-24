@@ -58,7 +58,7 @@ describe('a quoted template heading', () => {
   it('is an error at any fence length, and for every template heading', () => {
     for (const heading of ['## Audience', '## Timeline', '## Basic Info', '### variant_12']) {
       const lines = ['## Notes', `${FENCE}${'``'}`, 'x', heading, `${FENCE}${'``'}`];
-      expect(() => parse(lines)).toThrow(inside(heading, 4, 2));
+      expect(() => parse(lines)).toThrow(inside(heading, 4, 2).split(' or, if')[0]);
     }
   });
 
@@ -105,46 +105,44 @@ describe('a code block without template headings', () => {
 
   it('is an error with ## Audience in it, but not in a ~~~ block', () => {
     const quoted = ['## Audience', '```json'];
-    expect(() => note(['````', ...quoted, '````'])).toThrow(inside('## Audience', 10, 9));
+    expect(() => note(['````', ...quoted, '````'])).toThrow(
+      inside('## Audience', 10, 9).split(' or, if')[0]
+    );
     expect(note(['~~~', ...quoted, '~~~'])).toBe(['Example:', '~~~', ...quoted, '~~~'].join('\n'));
   });
 });
 
 describe('fences that do not pair up', () => {
-  const doubt = /The code fence at line \d+ does not match the fences around it/;
+  const doubt = /The code fence at line \d+ .*, so it is unclear whether/;
 
   it.each([
     ['an unclosed fence before a section', ['## Notes', TILDE, ...sample]],
     ['a ~~~ block with another opener', ['~~~', 'x', '~~~md', ...sample, '~~~']],
     ['a stray ~~~ before a quote', ['x', '~~~', '~~~md', ...sample, '~~~']],
-    [
-      'a stray ~~~~ before a variant, closed by a longer fence at the end',
-      [...sample.slice(0, 1), '~~~~md', ...sample.slice(1), '## Notes', '### A', '`````js'].concat([
-        '~~~json',
-        '``````',
-        '~~~',
-        '```json',
-        '~~~~',
-      ]),
-    ],
     ['a stray ``` before a quote', ['```', '~~~', 'x', '```', ...sample, '~~~']],
-    ['an unclosed fence before a setting', ['## Notes', '```', 'name: Sample']],
     ['an unclosed fence before a custom section', ['## Notes', '```md', '## Setup', 'x']],
   ])('are an error for %s', (_, lines) => {
     expect(() => parse(lines)).toThrow(doubt);
   });
 
-  it('give the file lines of the fence and the heading', () => {
-    expect(() => parse(['---', 'name: e', '---', '## Notes', TILDE, ...sample])).toThrow(
-      'The code fence at line 5 does not match the fences around it, so it is unclear whether ' +
-        '"## Variants" at line 6 is quoted. Close the block with a fence as long as its opening one, ' +
-        'or remove the stray fence'
-    );
+  it('warn when they leave ## Variants without variants', () => {
+    const [heading, ...rest] = sample;
+    const template = parse([heading!, '~~~~md', ...rest, '## Notes', '### A', 'x', '~~~~']);
+    expect(template.variants).toEqual([]);
+    expect(template.parse_warnings).toContainEqual(expect.stringMatching(/only in a code block/));
+  });
+
+  it('do not matter for a setting that is used either way', () => {
+    const template = parse(['## Notes', '```', 'name: Sample']);
+    expect(template.name).toBe('Sample');
+    expect(template.parse_warnings).toEqual([expect.stringMatching(/line 2 is never closed/)]);
   });
 
   it('are fine when they hide or expose nothing', () => {
     for (const stray of [FENCE, TILDE, `${FENCE}markdown`]) {
       expect(names([...sample, '## Notes', '### A', 'x', stray, 'text'])).toEqual(['Sample']);
+      // A lone ~~~ may be the end of a quoted entry.
+      if (stray === TILDE) continue;
       const { timeline } = parse([...history, stray, 'text'], { forImport: true });
       expect(timeline).toHaveLength(3);
     }
@@ -158,7 +156,7 @@ describe('fences that do not pair up', () => {
   });
 });
 
-describe('a stray fence at any line', () => {
+describe('a stray or missing fence at any line', () => {
   const head = ['---', 'name: prod', 'owners: [ann@example.com]', '---'];
   const variants = ['## Variants', '### variant_0', 'name: a', '### variant_1', 'name: b'];
   const yamlArm = ['### variant_2', '```yaml', '## arm', 'name: c', 'config: {"n":1}', '```'];
@@ -206,18 +204,29 @@ describe('a stray fence at any line', () => {
     const expected = read(lines);
     expect(expected.template.name).toBe('prod');
     let kept = 0;
-    for (let at = 0; at <= lines.length; at++) {
-      for (const stray of ['```', '````', '~~~', '~~~~', '```markdown', '~~~markdown']) {
-        let actual;
-        try {
-          actual = read([...lines.slice(0, at), stray, ...lines.slice(at)]);
-        } catch {
-          continue;
-        }
-        if (actual.warnings.some((w) => /is in a code block, so it is not read/.test(w))) continue;
-        expect(actual.template, `${stray} before line ${at + 1}`).toEqual(expected.template);
-        kept++;
+    const compare = (content: string[], label: string) => {
+      let actual;
+      try {
+        actual = read(content);
+      } catch {
+        return;
       }
+      if (JSON.stringify(actual.template) !== JSON.stringify(expected.template)) {
+        const warnings = actual.warnings.filter((text) => !expected.warnings.includes(text));
+        expect(warnings.join('\n'), label).toMatch(/is in a code block, so|The code fence at line/);
+        // Something quoted may show up, but nothing real is lost or replaced.
+        const { custom_fields, timeline, ...settings } = expected.template;
+        expect(actual.template, label).toMatchObject(settings);
+        expect(actual.template.custom_fields, label).toEqual(expect.arrayContaining(custom_fields));
+        if (timeline) expect(actual.template.timeline, label).toEqual(timeline);
+      }
+      kept++;
+    };
+    for (let at = 0; at <= lines.length; at++) {
+      for (const stray of ['```', '````', '~~~', '~~~~', '```markdown', '~~~markdown'])
+        compare([...lines.slice(0, at), stray, ...lines.slice(at)], `${stray} before ${at + 1}`);
+      if (at < lines.length && /^(```|~~~)/.test(lines[at]!))
+        compare([...lines.slice(0, at), ...lines.slice(at + 1)], `without line ${at + 1}`);
     }
     expect(kept).toBeGreaterThan(0);
   });
