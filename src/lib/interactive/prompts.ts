@@ -60,14 +60,13 @@ export async function promptAsyncSearch(
 
 export async function promptMultiSearch(
   label: string,
-  items: Array<{ id: number; name: string }>,
+  items: Array<{ id: number; name: string; ref?: string }>,
   current: string[] = []
 ): Promise<string[]> {
-  const choices = items.map((i) => ({
-    name: i.name,
-    value: i.name,
-    checked: current.includes(i.name),
-  }));
+  const choices = items.map((i) => {
+    const value = i.ref ?? i.name;
+    return { name: i.name, value, checked: current.includes(value) };
+  });
   if (choices.length === 0) return current;
   return checkbox({ message: label, choices });
 }

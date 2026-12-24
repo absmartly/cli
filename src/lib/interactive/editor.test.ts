@@ -214,4 +214,30 @@ describe('InteractiveEditor', () => {
 
     expect(analysisChoicesSeen).toHaveLength(0);
   });
+
+  it('keeps the teams given by ID, and offers a numeric name by its ID', async () => {
+    const context = createMockContext();
+    context.teams = [
+      { id: 7, name: 'Growth' },
+      { id: 99, name: '7' },
+      { id: 50, name: 'Platform' },
+    ];
+    // YAML reads the exported ID as a number.
+    const template = { ...createBaseTemplate(), teams: [99, '50'] as unknown as string[] };
+    mockInput.mockResolvedValue('test_exp');
+    mockSearch.mockResolvedValue('user_id');
+    mockEditor.mockResolvedValue('');
+    // Confirms each list as it is shown.
+    mockCheckbox.mockImplementation(async ({ choices }: any) =>
+      choices.filter((c: any) => c.checked).map((c: any) => c.value)
+    );
+    mockSelect.mockImplementation(({ choices }: any) => {
+      const wanted = ['confirm', 'done', 'keep', 'next'];
+      return wanted.find((value) => choices.some((c: any) => c.value === value));
+    });
+
+    const result = await new InteractiveEditor(context).run(template);
+
+    expect(result?.teams).toEqual(['99', 'Platform']);
+  });
 });

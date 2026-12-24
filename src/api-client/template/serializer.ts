@@ -1,5 +1,6 @@
 import { GROUP_SEQUENTIAL_FIELDS } from '../payload/analysis.js';
 import { numericRef } from '../payload/resolver.js';
+import yaml from 'js-yaml';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { Experiment, Variant } from '../types.js';
@@ -47,6 +48,33 @@ function escapeYamlScalar(value: unknown): string {
   return str;
 }
 
+/** A name that YAML reads back as the same text, e.g. 007 or null in quotes. */
+function nameScalar(name: string): string {
+  const scalar = escapeYamlScalar(name);
+  try {
+    if (yaml.load(scalar) === name) return scalar;
+  } catch {
+    // Not a valid plain scalar.
+  }
+  return JSON.stringify(name);
+}
+
+/**
+ * Exports a record by name, or by ID when its name would be read as an ID.
+ * Without a name it is the ID.
+ */
+function reference(kind: string, name: unknown, id: unknown): string {
+  if (!name) return String(id);
+  const text = String(name);
+  if (numericRef(text) === undefined) return nameScalar(text);
+  if (id == null) {
+    throw new Error(
+      `Cannot export ${kind} "${text}": its ID is unknown and the name would be read as an ID`
+    );
+  }
+  return String(id);
+}
+
 export async function experimentToMarkdown(
   experiment: Experiment,
   options: SerializerOptions = {}
@@ -71,21 +99,29 @@ export async function experimentToMarkdown(
 
   const unitType = experiment.unit_type as Record<string, unknown> | undefined;
   if (!switchback && unitType)
-    parts.push(`unit_type: ${unitType.name ?? unitType.unit_type_id ?? unitType.id}\n`);
+    parts.push(
+      `unit_type: ${reference('unit type', unitType.name, unitType.unit_type_id ?? unitType.id)}\n`
+    );
 
   const applications = experiment.applications as Array<Record<string, unknown>> | undefined;
   if (applications && applications.length > 0) {
-    const appNames = applications.map((a) => {
+    const appRefs = applications.map((a) => {
       const nested = a.application as Record<string, unknown> | undefined;
-      return nested?.name ?? a.name ?? a.application_id;
+      const id = a.application_id ?? nested?.application_id ?? nested?.id;
+      return { name: nested?.name ?? a.name, id };
     });
-    parts.push(`application: ${appNames.join(', ')}\n`);
+    // The parser takes one application; a list is kept readable as before.
+    parts.push(
+      appRefs.length === 1
+        ? `application: ${reference('application', appRefs[0]!.name, appRefs[0]!.id)}\n`
+        : `application: ${nameScalar(appRefs.map(({ name, id }) => name ?? id).join(', '))}\n`
+    );
   }
 
   const primaryMetric = experiment.primary_metric as Record<string, unknown> | undefined;
   if (primaryMetric) {
     parts.push(
-      `primary_metric: ${escapeYamlScalar(primaryMetric.name || primaryMetric.metric_id || primaryMetric.id)}\n`
+      `primary_metric: ${reference('metric', primaryMetric.name, primaryMetric.metric_id ?? primaryMetric.id)}\n`
     );
   }
 
@@ -110,7 +146,8 @@ export async function experimentToMarkdown(
       parts.push(`${key}:\n`);
       for (const m of metrics) {
         const metric = m.metric as Record<string, unknown> | undefined;
-        parts.push(`  - ${escapeYamlScalar(metric?.name || m.name || m.metric_id)}\n`);
+        const id = m.metric_id ?? metric?.metric_id ?? metric?.id;
+        parts.push(`  - ${reference('metric', metric?.name || m.name, id)}\n`);
       }
     }
   }
@@ -132,15 +169,18 @@ export async function experimentToMarkdown(
 
   const teams = exp.teams as Array<Record<string, unknown>> | undefined;
   if (teams && teams.length > 0) {
-    const teamNames = teams
+    const teamRefs = teams
       .map((t) => {
         const nested = t.team as Record<string, unknown> | undefined;
-        return nested?.name ?? t.name;
+        return {
+          name: nested?.name ?? t.name,
+          id: t.team_id ?? nested?.team_id ?? nested?.id,
+        };
       })
-      .filter(Boolean);
-    if (teamNames.length > 0) {
+      .filter(({ name }) => Boolean(name));
+    if (teamRefs.length > 0) {
       parts.push(`teams:\n`);
-      for (const name of teamNames) parts.push(`  - ${escapeYamlScalar(name)}\n`);
+      for (const { name, id } of teamRefs) parts.push(`  - ${reference('team', name, id)}\n`);
     }
   }
 
@@ -154,7 +194,8 @@ export async function experimentToMarkdown(
       .filter(Boolean);
     if (tagNames.length > 0) {
       parts.push(`tags:\n`);
-      for (const name of tagNames) parts.push(`  - ${escapeYamlScalar(name)}\n`);
+      // Tags are only ever matched by name.
+      for (const name of tagNames) parts.push(`  - ${nameScalar(String(name))}\n`);
     }
   }
 
@@ -178,16 +219,11 @@ export async function experimentToMarkdown(
       | undefined;
     scalar('randomization_type', 'switchback');
     const clusterId = exp.switchback_cluster_id ?? cluster?.switchback_cluster_id ?? cluster?.id;
-    // Names can look like IDs, so the ID is exported when known. A name is
-    // always quoted, or YAML would read one such as 001 as a number.
     if (clusterId != null) scalar('switchback_cluster', clusterId);
     else if (cluster?.name) {
-      if (numericRef(cluster.name) !== undefined) {
-        throw new Error(
-          `Cannot export switchback cluster "${cluster.name}": its ID is unknown and the name would be read as an ID`
-        );
-      }
-      parts.push(`switchback_cluster: ${JSON.stringify(cluster.name)}\n`);
+      parts.push(
+        `switchback_cluster: ${reference('switchback cluster', cluster.name, undefined)}\n`
+      );
     }
     if (Array.isArray(exp.switchback_cluster_values)) {
       parts.push(

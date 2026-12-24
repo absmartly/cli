@@ -1718,7 +1718,7 @@ https://jira.example.com/IT-1234
 Template features:
 - **Metrics**: resolved by name, including archived metrics
 - **Owners**: `Name <email>`, email, or user ID
-- **Teams/tags**: resolved by name; teams also by ID, which wins over a team whose name is that number
+- **Teams/tags**: resolved by name; teams also by ID, which wins over a team whose name is that number. An export gives a record whose name is a number by its ID
 - **Audience**: JSON code block, parsed and compacted for the API
 - **Custom fields**: grouped by section name (matches UI sections)
 - **User-type fields**: exported as email, converted back to `{"selected":[{"userId":N}]}`
