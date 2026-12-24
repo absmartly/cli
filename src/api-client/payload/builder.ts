@@ -3,6 +3,7 @@ import {
   type ExperimentTemplate,
   type VariantTemplate,
 } from '../template/parser.js';
+import type { StoredField } from '../template/custom-fields.js';
 import { dropBlankFields } from '../template/blank-fields.js';
 import { timelineSectionWarnings } from '../template/timeline.js';
 import { extractAngleBracketed } from '../../lib/utils/linear-match.js';
@@ -127,16 +128,30 @@ function buildCustomSectionFieldValues(
   context: ResolverContext,
   experimentType: string,
   ownerId: number | undefined,
-  templateCustomFields?: Record<string, string>
+  templateCustomFields?: Record<string, string>,
+  { storedFields = [], warnDroppedFields = false }: BuildPayloadOptions = {}
 ): CustomFieldResult {
   const warnings: string[] = [];
+  const noMatch = (name: string) =>
+    `Custom field "${name}" in template has no matching custom section field`;
+  const isGiven = (title: string) =>
+    Object.keys(templateCustomFields ?? {}).some(
+      (name) => name.toLowerCase() === title.toLowerCase()
+    );
+  const warnDropped = (used: Set<StoredField>) => {
+    if (!warnDroppedFields) return;
+    for (const stored of storedFields)
+      if (!used.has(stored) && stored.title && stored.text.trim() && !isGiven(stored.title))
+        warnings.push(noMatch(stored.title));
+  };
 
   if (!context.customSectionFields || context.customSectionFields.length === 0) {
     if (templateCustomFields && Object.keys(templateCustomFields).length > 0) {
       for (const name of Object.keys(templateCustomFields)) {
-        warnings.push(`Custom field "${name}" in template has no matching custom section field`);
+        warnings.push(noMatch(name));
       }
     }
+    warnDropped(new Set());
     return { values: undefined, warnings };
   }
 
@@ -160,15 +175,26 @@ function buildCustomSectionFieldValues(
     }
     for (const name of Object.keys(templateCustomFields)) {
       if (!relevantKeys.has(name.toLowerCase())) {
-        warnings.push(`Custom field "${name}" in template has no matching custom section field`);
+        warnings.push(noMatch(name));
       }
     }
   }
 
   if (relevantFields.length === 0) {
+    warnDropped(new Set());
     return { values: undefined, warnings };
   }
 
+  // A field of another type (test or feature) has its own ID, so its title counts.
+  const storedById = new Map(storedFields.map((stored) => [stored.id, stored]));
+  const storedByTitle = new Map(storedFields.map((stored) => [stored.title.toLowerCase(), stored]));
+  const findStored = (field: { id: number; title?: string; type: string }) => {
+    const stored =
+      storedById.get(String(field.id)) ?? storedByTitle.get((field.title ?? '').toLowerCase());
+    return stored?.value != null && (stored.type ?? field.type) === field.type ? stored : undefined;
+  };
+
+  const used = new Set<StoredField>();
   const userLookup = indexUsers(context.users);
   const fieldValues: Record<string, { type: string; value: string }> = {};
   for (const field of relevantFields) {
@@ -196,9 +222,20 @@ function buildCustomSectionFieldValues(
         }
       }
     }
+    const stored = findStored(field);
+    if (stored) {
+      used.add(stored);
+      const given = templateFieldMap.get((field.title ?? '').toLowerCase());
+      const isKept =
+        given === undefined ||
+        given.trim() === stored.text.trim() ||
+        given.trim() === stored.exported?.trim();
+      if (isKept) value = stored.value as string;
+    }
     fieldValues[field.id] = { type: field.type, value };
   }
 
+  warnDropped(used);
   return { values: fieldValues, warnings };
 }
 
@@ -398,6 +435,13 @@ export const IMPORT_ONLY_TEMPLATE_KEYS = [
 ] as const;
 
 export interface BuildPayloadOptions {
+  /**
+   * Custom field values of the experiment the template changes. A field that the
+   * template leaves out, or gives with the stored text, keeps its stored value.
+   */
+  storedFields?: StoredField[];
+  /** Warn about stored values that have no field in the catalogue, e.g. an archived one. */
+  warnDroppedFields?: boolean;
   /** Building the create body for an import: import-only keys are expected. */
   forImport?: boolean;
 }
@@ -628,7 +672,8 @@ export async function buildExperimentPayload(
     context,
     experimentType,
     ownerId,
-    template.custom_fields
+    template.custom_fields,
+    options
   );
   if (customFieldResult.values) {
     payload.custom_section_field_values = customFieldResult.values;

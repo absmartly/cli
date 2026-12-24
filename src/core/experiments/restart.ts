@@ -4,6 +4,7 @@ import type { CommandResult } from '../types.js';
 import type { ExperimentInput } from '../../api-client/index.js';
 import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { withStoredFieldValues } from './from-stored.js';
 import { buildTemplateChanges } from './template-changes.js';
 import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 
@@ -91,7 +92,11 @@ export async function buildRestartChanges(
       defaultType: targetType,
     });
     if (Object.keys(fieldValues).length > 0) {
-      (changes as Record<string, unknown>).custom_section_field_values = fieldValues;
+      (changes as Record<string, unknown>).custom_section_field_values = {
+        ...(changes.custom_section_field_values ??
+          withStoredFieldValues(await client.getExperiment(params.experimentId), {}, targetType)),
+        ...fieldValues,
+      };
     }
   }
 

@@ -283,7 +283,7 @@ describe('clone overrides', () => {
       'percentages: " "\nanalysis_type: " "\ngroup_sequential_max_duration_interval: " "'
     );
     expect(payload).toEqual(await clone(source, 'state: created'));
-    expect(payload.minimum_detectable_effect).toBe(5);
+    expect(payload.minimum_detectable_effect).toBe('5');
   });
 
   it('uses a split the file sets, even the default one', async () => {

@@ -6,16 +6,13 @@ import {
   printResult,
   withErrorHandling,
 } from '../../lib/utils/api-helper.js';
-import { experimentToMarkdown } from '../../api-client/template/serializer.js';
-import { parseExperimentMarkdown } from '../../api-client/template/parser.js';
-import { buildPayloadFromTemplate } from '../../api-client/template/build-from-template.js';
 import { readTemplateFile } from '../../lib/template/parser.js';
 import { runInteractiveEditor } from '../../lib/interactive/run.js';
-import { withAnalysisReset } from '../../api-client/payload/analysis.js';
 import { parseExperimentIdOrName } from './resolve-id.js';
 import { getDefaultType } from './default-type.js';
 import { registerCustomFieldOptions, extractCustomFieldValues } from './custom-field-options.js';
 import { resolveNote } from './resolve-note.js';
+import { buildPayloadFromStored, templateOfStored } from '../../core/experiments/from-stored.js';
 import { buildUpdateChanges, updateExperiment } from '../../core/experiments/update.js';
 
 export const updateCommand = new Command('update')
@@ -112,13 +109,18 @@ updateCommand.action(
 
     if (options.interactive) {
       const experiment = await client.getExperiment(id);
-      const md = await experimentToMarkdown(experiment);
-      const template = parseExperimentMarkdown(md, { defaultType: getDefaultType() });
-      const edited = await runInteractiveEditor(client, template, getDefaultType());
+      const base = await templateOfStored(experiment, { defaultType: getDefaultType() });
+      const edited = await runInteractiveEditor(client, structuredClone(base), getDefaultType());
       if (!edited) return;
-      const resolved = await buildPayloadFromTemplate(client, edited, getDefaultType());
+      const resolved = await buildPayloadFromStored(
+        client,
+        experiment,
+        base,
+        edited,
+        getDefaultType()
+      );
       for (const warning of resolved.warnings) console.log(chalk.yellow(`⚠ ${warning}`));
-      Object.assign(changes, withAnalysisReset(resolved.payload));
+      Object.assign(changes, resolved.changes);
     }
 
     const note = await resolveNote(options, 'update', getDefaultType(), globalOptions.profile);

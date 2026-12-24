@@ -7,6 +7,7 @@ import { buildSecondaryMetrics } from '../../api-client/payload/metrics-builder.
 import { parseCSV } from '../../api-client/payload/parse-csv.js';
 import { parseScreenshotEntries } from '../../api-client/payload/screenshot-parser.js';
 import { resolveCustomFieldValues } from './resolve-custom-fields.js';
+import { withStoredFieldValues } from './from-stored.js';
 import { buildTemplateChanges } from './template-changes.js';
 import {
   analysisTypeResetFields,
@@ -54,6 +55,7 @@ export async function buildUpdateChanges(
 
   let filePayload: Record<string, unknown> = {};
   let fileSetsAnalysisType = false;
+  let fileFields: string[] = [];
   if (params.templateContent) {
     const template = parseExperimentMarkdown(params.templateContent, {
       defaultType: params.defaultType,
@@ -66,6 +68,7 @@ export async function buildUpdateChanges(
       params.analysisType
     );
     warnings.push(...resolved.warnings);
+    fileFields = Object.keys(template.custom_fields ?? {}).map((title) => title.toLowerCase());
     filePayload = resolved.payload;
     fileSetsAnalysisType =
       Boolean(template.analysis_type) && filePayload.analysis_type !== undefined;
@@ -179,14 +182,27 @@ export async function buildUpdateChanges(
     changes.variant_screenshots = screenshotEntries as ExperimentInput['variant_screenshots'];
   }
 
-  if (params.customFieldValues && Object.keys(params.customFieldValues).length > 0) {
+  // A field in the file wins over its flag.
+  const flagFields = Object.entries(params.customFieldValues ?? {}).filter(
+    ([title]) => !fileFields.includes(title.toLowerCase())
+  );
+  if (flagFields.length > 0) {
     const fieldValues = await resolveCustomFieldValues(client, {
-      customFieldValues: params.customFieldValues,
+      customFieldValues: Object.fromEntries(flagFields),
       defaultType: params.defaultType,
     });
     if (Object.keys(fieldValues).length > 0) {
+      const others =
+        (filePayload.custom_section_field_values as Record<string, unknown> | undefined) ??
+        withStoredFieldValues(
+          await client.getExperiment(params.experimentId),
+          {},
+          params.defaultType
+        );
+      const values = { ...others, ...fieldValues };
       changes.custom_section_field_values =
-        fieldValues as ExperimentInput['custom_section_field_values'];
+        values as ExperimentInput['custom_section_field_values'];
+      if (filePayload.custom_section_field_values) filePayload.custom_section_field_values = values;
     }
   }
 

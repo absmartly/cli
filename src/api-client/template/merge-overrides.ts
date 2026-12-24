@@ -33,7 +33,15 @@ export function mergeTemplateOverrides(
   const variantCount = overrides.variants?.length;
   if (variantCount && String(base.percentages ?? '').split('/').length !== variantCount)
     delete merged.percentages;
-  for (const [key, value] of Object.entries(overrides)) {
+  const { custom_fields: fields = {}, ...settings } = overrides;
+  if (Object.keys(fields).length > 0) {
+    const replaced = new Set(Object.keys(fields).map((title) => title.toLowerCase()));
+    const others = Object.entries(base.custom_fields ?? {}).filter(
+      ([title]) => !replaced.has(title.toLowerCase())
+    );
+    merged.custom_fields = { ...Object.fromEntries(others), ...fields };
+  }
+  for (const [key, value] of Object.entries(settings)) {
     if (value === undefined) continue;
     if (Array.isArray(value) && value.length === 0) continue;
     if (

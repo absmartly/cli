@@ -13,7 +13,12 @@ import { runInteractiveEditor } from '../../lib/interactive/run.js';
 import { parseExperimentId } from '../../lib/utils/validators.js';
 import { getDefaultType } from './default-type.js';
 import type { ExperimentId } from '../../lib/api/branded-types.js';
-import { buildClonePayload, cloneExperiment } from '../../core/experiments/clone.js';
+import {
+  buildClonePayload,
+  cloneExperiment,
+  loadCloneTemplate,
+  type CloneTemplate,
+} from '../../core/experiments/clone.js';
 
 export const cloneCommand = new Command('clone')
   .description('Clone an experiment or feature flag')
@@ -41,7 +46,7 @@ export const cloneCommand = new Command('clone')
         ((experiment.variant_screenshots as unknown[] | undefined)?.length ?? 0) > 0;
       const apiKey = hasScreenshots ? await resolveAPIKey(globalOptions) : undefined;
 
-      let { payload, warnings } = await buildClonePayload(client, {
+      const params = {
         experimentId: id,
         name: options.name,
         displayName: options.displayName,
@@ -52,26 +57,21 @@ export const cloneCommand = new Command('clone')
         defaultType: getDefaultType(),
         apiEndpoint,
         apiKey,
-      });
-
-      for (const warning of warnings) {
-        console.log(chalk.yellow(`⚠ ${warning}`));
-      }
-
+      };
+      let source: CloneTemplate | undefined;
       if (options.interactive) {
-        const { buildPayloadFromTemplate } =
-          await import('../../api-client/template/build-from-template.js');
+        source = await loadCloneTemplate(client, params);
         const edited = await runInteractiveEditor(
           client,
-          payload as Record<string, unknown>,
-          getDefaultType()
+          structuredClone(source.template),
+          source.template.type ?? getDefaultType()
         );
         if (!edited) return;
-        const result = await buildPayloadFromTemplate(client, edited, getDefaultType());
-        for (const w of result.warnings) {
-          console.log(chalk.yellow(`⚠ ${w}`));
-        }
-        payload = result.payload as Record<string, unknown>;
+        source.template = edited;
+      }
+      const { payload, warnings } = await buildClonePayload(client, params, source);
+      for (const warning of warnings) {
+        console.log(chalk.yellow(`⚠ ${warning}`));
       }
 
       const result = await cloneExperiment(client, payload as Record<string, unknown>, id);

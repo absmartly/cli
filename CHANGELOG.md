@@ -5,7 +5,12 @@
 
 ### ⚠ Template changes
 
-* template headings quoted in a template, such as `## Variants` or `### variant_0`, must be in a `~~~` block. In a ``` block they are now an error in `create`, `update`, `restart` and `clone`, where earlier versions read them as real sections
+* template headings quoted in a template, such as `## Variants` or `### variant_0`, must be in a `~~~` block. In a ``` block of any length they are now an error in `create`, `update`, `restart` and `clone`, where earlier versions read them as real sections. This includes a ``` block that holds another ``` fence of the same length and a template heading
+* a second `## Variants` or `## Audience` section is an error; earlier versions used the last one
+* an unclosed code fence, or one that opens inside a block of the same kind, is an error when it may hide or expose a heading or replace a setting, and a warning otherwise
+* several code blocks with a longer closing fence or an unclosed fence inside are an error when leaving out one fence would pair them up better and change whether a template heading is quoted
+* a template heading in a `~~~` block is quoted text, and so is everything else in that block
+* `clone --from-file`, `update --from-file` and `restart --from-file` replace only the custom fields the file sets; the others keep their stored value
 
 
 ### Features
@@ -15,6 +20,8 @@
 
 ### Bug Fixes
 
+* `clone`, `update` and `restart` send everything that is not changed exactly as stored, custom field text, variant configs and archived records included. `update -i` and `restart -i` send only what was edited
+* an export prints a warning that names the custom field when it has to write its code blocks or headings another way
 * exported templates give a team, unit type, application or metric whose name is a number by its ID
 
 ## [1.3.0](https://github.com/absmartly/cli-ts/compare/cli-v1.2.0...cli-v1.3.0) (2026-04-29)
