@@ -383,6 +383,13 @@ dash-key: e
       );
     });
 
+    it('a long fence info string over many fenced lines', () => {
+      expectLinear(
+        parse((n) => '## Notes\n```' + 'x'.repeat(n) + '\n' + 'y\n'.repeat(n) + '```\n'),
+        10_000
+      );
+    });
+
     it('many quoted sections after a real one', () => {
       const quoted = '```md\n## Variants\n### variant_9\n## Audience\n```\n';
       for (const title of ['Variants', 'Audience']) {

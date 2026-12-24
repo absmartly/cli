@@ -489,10 +489,15 @@ interface SectionText {
 
 function sectionText(lines: string[], blocks: Blocks, { at, to }: Section): SectionText {
   const examples = new Set<number>();
+  let current = 0;
+  let isCode = false;
   for (let i = at + 1; i < to; i++) {
     const block = blocks[i]!;
-    if (block && !opensCode(lines[block - 1]!) && (isHeading(lines[i]!) || isSubheading(lines[i]!)))
-      examples.add(block);
+    if (block !== current) {
+      current = block;
+      isCode = block > 0 && opensCode(lines[block - 1]!);
+    }
+    if (block && !isCode && (isHeading(lines[i]!) || isSubheading(lines[i]!))) examples.add(block);
   }
   const text = (isBlanked: (block: number) => boolean) => {
     let result = '';
