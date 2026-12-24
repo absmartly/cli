@@ -20,181 +20,202 @@ const history = [
 ];
 const stop = ['### stop', 'time: 2020-01-04T09:00:00Z'];
 
-describe('fences in an import timeline', () => {
-  const actions = (lines: string[]) =>
-    parse(lines, { forImport: true }).timeline!.map((entry) => entry.action);
+const TILDE = '~~~';
+const inside = (heading: string, at: number, open: number) =>
+  `"${heading}" at line ${at} is inside the ${FENCE} code block opened at line ${open}. ` +
+  `Put the example in a ~~~ block or, if the ${FENCE} is stray, remove it`;
 
-  it.each([`${FENCE}markdown`, FENCE, '~~~'])(
-    'rejects an entry after an unclosed %s instead of adding it to the history',
-    (fence) => {
-      expect(() => actions([...history, fence, ...stop])).toThrow(
-        /"### stop" after ## Timeline is in an unclear code block/
-      );
+describe('a quoted template heading', () => {
+  const front = [
+    '---',
+    'name: prod',
+    'type: test',
+    'owners: [ann@example.com]',
+    'analysis_type: fixed_horizon',
+    '---',
+  ];
+  const example = [
+    ...sample,
+    'type: feature',
+    'owners: [bob@example.com]',
+    'analysis_type: group_sequential',
+    '### Owner',
+    'nobody',
+    '## Setup',
+    'percentage_of_traffic: 5',
+  ];
+
+  it.each([`${FENCE}{.markdown}`, `${FENCE}yaml`, FENCE, `${FENCE}markdown`])(
+    'is an error in %s',
+    (open) => {
+      for (const forImport of [false, true])
+        expect(() =>
+          parse([...front, '## Description', open, ...example, FENCE], { forImport })
+        ).toThrow(inside('## Variants', 9, 8));
     }
   );
 
-  it.each([['## Audience', '{}'], sample, stop])(
-    'accepts a closing fence longer than its opener around %s',
-    (...quoted) => {
-      const block = [`${FENCE}markdown`, ...(quoted as string[]), `${FENCE}${'`'}`];
-      expect(actions([...history, ...block])).toEqual(['create', 'start', 'comment']);
-      expect(actions([...history, ...block, ...stop])).toEqual([
-        'create',
-        'start',
-        'comment',
-        'stop',
-      ]);
+  it('is an error at any fence length, and for every template heading', () => {
+    for (const heading of ['## Audience', '## Timeline', '## Basic Info', '### variant_12']) {
+      const lines = ['## Notes', `${FENCE}${'``'}`, 'x', heading, `${FENCE}${'``'}`];
+      expect(() => parse(lines)).toThrow(inside(heading, 4, 2));
     }
-  );
-
-  it('does not fail on a stray fence with nothing important after it', () => {
-    for (const fence of [`${FENCE}markdown`, FENCE, '~~~'])
-      expect(actions([...history, fence, 'text'])).toEqual(['create', 'start', 'comment']);
   });
 
-  it('rejects an unclosed example fence before the timeline', () => {
-    expect(() => actions(['## Description', `${FENCE}markdown`, ...history])).toThrow(
-      /"## Timeline" is in an unclear code block/
+  it.each([TILDE, '~~~markdown', '~~~yaml', '~~~~{.markdown}'])(
+    'and everything next to it is only text in %s',
+    (open) => {
+      const quote = [open, ...example, open.replace(/[^~]/g, '')];
+      const clean = parse([...front, '## Description']);
+      expect(parse([...front, '## Description', ...quote])).toEqual({
+        ...clean,
+        parse_warnings: [
+          '"## Variants" is only in a code block, so it is read as an example and not used',
+        ],
+      });
+      const field = parse([...front, '## Description', '### Notes', ...quote]);
+      expect(field).toMatchObject({ name: 'prod', custom_fields: { Notes: quote.join('\n') } });
+    }
+  );
+
+  it('may be an action heading when the file has no timeline', () => {
+    const quote = [FENCE, ...stop, FENCE];
+    expect(parse(['## Notes', '### A', ...quote]).custom_fields).toEqual({ A: quote.join('\n') });
+    for (const forImport of [false, true])
+      expect(() => parse(['## Notes', '### A', ...quote, ...history], { forImport })).toThrow(
+        inside('### stop', 4, 3)
+      );
+  });
+});
+
+describe('a code block without template headings', () => {
+  const note = (lines: string[]) =>
+    parse([...history, ...lines], { forImport: true }).timeline!.at(-1)!.note;
+
+  it.each([
+    ['a bare longer fence around a partial example', ['````', 'text', '```json', '````']],
+    ['a longer closing fence', ['```', 'x', '````']],
+    ['YAML with ## comments', ['```yaml', '## Setup', 'name: x', '```']],
+    ['nested blocks', ['````md', '```js', 'x', '```', '~~~', 'y', '~~~', '````']],
+    ['another heading', ['```', '## Findings', '### Details', '```']],
+  ])('stays in the note: %s', (_, lines) => {
+    expect(note(lines)).toBe(['Example:', ...lines].join('\n'));
+    expect(note([...lines, '', '## Final Report'])).toContain('## Final Report');
+  });
+
+  it('is an error with ## Audience in it, but not in a ~~~ block', () => {
+    const quoted = ['## Audience', '```json'];
+    expect(() => note(['````', ...quoted, '````'])).toThrow(inside('## Audience', 10, 9));
+    expect(note(['~~~', ...quoted, '~~~'])).toBe(['Example:', '~~~', ...quoted, '~~~'].join('\n'));
+  });
+});
+
+describe('fences that do not pair up', () => {
+  const doubt = /The code fence at line \d+ does not match the fences around it/;
+
+  it.each([
+    ['an unclosed fence before a section', ['## Notes', TILDE, ...sample]],
+    ['a ~~~ block with another opener', ['~~~', 'x', '~~~md', ...sample, '~~~']],
+    ['a stray ~~~ before a quote', ['x', '~~~', '~~~md', ...sample, '~~~']],
+    [
+      'a stray ~~~~ before a variant, closed by a longer fence at the end',
+      [...sample.slice(0, 1), '~~~~md', ...sample.slice(1), '## Notes', '### A', '`````js'].concat([
+        '~~~json',
+        '``````',
+        '~~~',
+        '```json',
+        '~~~~',
+      ]),
+    ],
+    ['a stray ``` before a quote', ['```', '~~~', 'x', '```', ...sample, '~~~']],
+    ['an unclosed fence before a setting', ['## Notes', '```', 'name: Sample']],
+    ['an unclosed fence before a custom section', ['## Notes', '```md', '## Setup', 'x']],
+  ])('are an error for %s', (_, lines) => {
+    expect(() => parse(lines)).toThrow(doubt);
+  });
+
+  it('give the file lines of the fence and the heading', () => {
+    expect(() => parse(['---', 'name: e', '---', '## Notes', TILDE, ...sample])).toThrow(
+      'The code fence at line 5 does not match the fences around it, so it is unclear whether ' +
+        '"## Variants" at line 6 is quoted. Close the block with a fence as long as its opening one, ' +
+        'or remove the stray fence'
     );
   });
-});
 
-describe('headings inside a closed code fence', () => {
-  it.each([
-    [`${FENCE}markdown`, FENCE],
-    [FENCE, FENCE],
-    [`${FENCE}md`, `${FENCE}${'`'}`],
-    ['~~~', '~~~'],
-  ])('are never configuration (%s ... %s)', (open, close) => {
-    const audience = ['## Audience', '{"example":true}'];
-    const custom = ['## Notes', '### Owner', 'nobody'];
-    const template = parse([
-      '---',
-      'name: prod',
-      'audience: \'{"filter":[]}\'',
-      '---',
-      '## Description',
-      open,
-      ...sample,
-      ...audience,
-      ...custom,
-      close,
+  it('are fine when they hide or expose nothing', () => {
+    for (const stray of [FENCE, TILDE, `${FENCE}markdown`]) {
+      expect(names([...sample, '## Notes', '### A', 'x', stray, 'text'])).toEqual(['Sample']);
+      const { timeline } = parse([...history, stray, 'text'], { forImport: true });
+      expect(timeline).toHaveLength(3);
+    }
+  });
+
+  it('name a custom section that a longer closing fence hides', () => {
+    const lines = [...sample, '## Notes', FENCE, '## Setup', 'type: feature', `${FENCE}${'`'}`];
+    expect(parse(lines).parse_warnings).toEqual([
+      '"## Setup" at line 6 is in a code block, so it is not read as a section or field',
     ]);
-    expect(template.variants).toEqual([]);
-    expect(template.audience).toBe('{"filter":[]}');
-    expect(template.custom_fields).toEqual({});
-    expect(template.name).toBe('prod');
-  });
-
-  it('are named in a warning when the file has no real section', () => {
-    const quoted = [FENCE, ...sample, FENCE];
-    const warning =
-      '"## Variants" is only in a code block, so it is read as an example and not used';
-    expect(parse(['## Description', ...quoted]).parse_warnings).toEqual([warning]);
-    expect(parse([...sample, '## Description', ...quoted])).not.toHaveProperty('parse_warnings');
-  });
-
-  it('do not end the custom field that quotes them', () => {
-    const quoted = [`${FENCE}markdown`, '## Setup', 'name: Sample', FENCE].join('\n');
-    const template = parse(['## Description', '### Notes', 'See:', quoted, 'Done.']);
-    expect(template.custom_fields).toEqual({ Notes: `See:\n${quoted}\nDone.` });
-    expect(template).not.toHaveProperty('name');
-  });
-
-  it('do not set fields when a markdown example has a custom title', () => {
-    const example = [`${FENCE}markdown`, '## Setup', 'name: Sample', FENCE];
-    expect(parse(['---', 'name: prod', '---', '## Description', ...example]).name).toBe('prod');
-  });
-
-  it('do not supply the audience of the section that quotes them', () => {
-    const json = [`${FENCE}json`, '{"example":true}', FENCE];
-    const quoted = ['~~~markdown', '## Audience', ...json, '~~~'];
-    const real = [`${FENCE}json`, '{"x":1}', FENCE];
-    expect(parse(['## Audience', ...quoted, ...real]).audience).toBe('{"x":1}');
-  });
-});
-
-describe('a fence that leaves a section in doubt', () => {
-  it.each([
-    ['an unclosed example', [`${FENCE}markdown`, ...sample]],
-    ['a stray fence after an example', [`${FENCE}markdown`, ...sample, FENCE, 'text', FENCE]],
-    ['a stray fence after a plain example', [FENCE, ...sample, FENCE, 'text', FENCE]],
-    ['a stray fence before a plain example', [FENCE, 'text', FENCE, ...sample, FENCE]],
-    [
-      'a nested example with fences of one length',
-      [`${FENCE}markdown`, `${FENCE}js`, 'x', FENCE, ...sample, FENCE],
-    ],
-    ['a stray fence in an example', [`${FENCE}markdown`, 'text', FENCE, ...sample, FENCE]],
-  ])('is an error for %s', (_, lines) => {
-    expect(() => parse(['## Description', ...lines])).toThrow(/unclear code block/);
-  });
-
-  it('is an error when a variant may be an example', () => {
-    const example = [`${FENCE}markdown`, '### variant_1', 'name: Example', FENCE];
-    expect(names([...sample, ...example])).toEqual(['Sample']);
-    expect(() => names([...sample, ...example, 'text', FENCE])).toThrow(/unclear code block/);
-  });
-
-  it('warns when it may quote template settings', () => {
-    const template = parse(['---', 'name: prod', '---', '## Notes', FENCE, 'name: sample']);
-    expect(template.name).toBe('sample');
-    expect(template).not.toHaveProperty('parse_warnings');
-    const example = parse(['## Notes', `${FENCE}markdown`, '## Setup', 'name: sample']);
-    expect(example.parse_warnings).toEqual([expect.stringMatching(/unclear whether name is part/)]);
-  });
-
-  it('is no error when nothing important is in doubt', () => {
-    const code = [`${FENCE}js`, 'x', FENCE];
-    for (const stray of [FENCE, '~~~', `${FENCE}markdown`])
-      expect(names([...sample, '## Notes', ...code, stray, 'text'])).toEqual(['Sample']);
   });
 });
 
 describe('a stray fence at any line', () => {
-  const longer = `${FENCE}${'`'}`;
-  const example = [`${FENCE}markdown`, '## Variants', '### variant_9', '## Audience', longer];
+  const head = ['---', 'name: prod', 'owners: [ann@example.com]', '---'];
   const variants = ['## Variants', '### variant_0', 'name: a', '### variant_1', 'name: b'];
-  const audience = ['## Audience', `${FENCE}json`, '{"filter":[]}', FENCE];
+  const yamlArm = ['### variant_2', '```yaml', '## arm', 'name: c', 'config: {"n":1}', '```'];
+  const audience = ['## Audience', 'Only new users:', '```json', '{"filter":[]}', '```'];
+  const custom = ['## Setup', 'analysis_type: fixed_horizon', '## JIRA', '### URL', 'https://x'];
+  const plain = ['## Description', '### Why', 'It helps.', '```', 'code', '```', 'More.'];
+  const quote = ['~~~', ...sample, '## Audience', '```json', '{"no":1}', '```', ...stop, '~~~'];
+  const partial = ['~~~markdown', ...sample, '```json', '~~~'];
+  const relative = ['## Timeline', '### create', 'time: start_date - 8d', '### start']
+    .concat(['time: start_date', 'Go'])
+    .concat('## Final Report', 'Done');
+  const entries = [...stop, 'reason: testing', '', '## Final Report', 'Done'];
   const templates: Array<[string, boolean, string[]]> = [
-    ['longer closer first', false, ['## Description', ...example, ...variants, ...audience]],
-    ['longer closer last', false, [...variants, ...audience, '## Description', ...example]],
+    ['create', false, [...plain, ...variants, ...yamlArm, ...audience, ...custom]],
+    ['create with a quote first', false, [...plain, ...quote, ...variants, ...audience, ...custom]],
+    ['create with a quote last', false, [...audience, ...variants, ...custom, ...plain, ...quote]],
+    ['create with a partial quote', false, [...variants, ...custom, ...plain, ...partial]],
+    ['create with a timeline', false, [...variants, ...audience, ...custom, ...relative]],
+    ['import', true, [...variants, ...yamlArm, ...audience, ...custom, ...history, ...entries]],
+    ['import with a quote', true, [...variants, ...audience, ...history, ...quote, ...entries]],
     [
-      'plain blocks',
-      false,
-      ['## Description', FENCE, 'x', longer, ...variants, FENCE, 'y', longer, ...audience],
-    ],
-    [
-      'import',
+      'import with quotes and code',
       true,
-      [...variants, ...audience, ...history, ...example, ...stop, 'Done', '~~~', ...stop, '~~~'],
-    ],
-    [
-      'import with plain fences',
-      true,
-      [...variants, ...audience, ...history, FENCE, ...stop, longer, ...stop, FENCE, 'z', longer],
+      [...plain, ...quote, ...variants, ...history, '````', 'x', '```js', '````', ...partial]
+        .concat(entries)
+        .concat(quote),
     ],
   ];
 
-  it.each(templates)('is an error or changes nothing (%s)', (_, forImport, lines) => {
-    const result = (content: string[]) => {
-      const { variants: arms, audience: filter, timeline } = parse(content, { forImport });
-      return { arms, filter, actions: timeline?.map((entry) => [entry.action, entry.time]) };
+  it.each(templates)('is an error, a warning or changes nothing (%s)', (_, forImport, body) => {
+    const lines = [...head, ...body];
+    const read = (content: string[]) => {
+      const warnings: string[] = [];
+      const { parse_warnings, ...template } = parse(content, { forImport, warnings });
+      return {
+        warnings: [...warnings, ...(parse_warnings ?? [])],
+        // The stray fence itself is part of the text it is in.
+        template: {
+          ...template,
+          custom_fields: Object.keys(template.custom_fields!),
+          timeline: template.timeline?.map(({ note: _note, ...entry }) => entry),
+        },
+      };
     };
-    const expected = result(lines);
-    expect(expected.arms!.map((arm) => arm.name)).toEqual(['a', 'b']);
-    const json = lines.indexOf(`${FENCE}json`);
+    const expected = read(lines);
+    expect(expected.template.name).toBe('prod');
     let kept = 0;
     for (let at = 0; at <= lines.length; at++) {
-      if (at === json + 1 || at === json + 2) continue; // Closes the JSON block itself.
-      for (const stray of [FENCE, longer, '~~~', `${FENCE}markdown`]) {
+      for (const stray of ['```', '````', '~~~', '~~~~', '```markdown', '~~~markdown']) {
         let actual;
         try {
-          actual = result([...lines.slice(0, at), stray, ...lines.slice(at)]);
-        } catch (error) {
-          expect((error as Error).message).toMatch(/fence|code block/);
+          actual = read([...lines.slice(0, at), stray, ...lines.slice(at)]);
+        } catch {
           continue;
         }
-        expect(actual, `${stray} before line ${at}`).toEqual(expected);
+        if (actual.warnings.some((w) => /is in a code block, so it is not read/.test(w))) continue;
+        expect(actual.template, `${stray} before line ${at + 1}`).toEqual(expected.template);
         kept++;
       }
     }
@@ -243,9 +264,11 @@ describe('text after an ignored timeline', () => {
   });
 
   it('is an error when a fence leaves Variants after it in doubt', () => {
-    expect(() => parse([...timeline, `${FENCE}markdown`, ...sample])).toThrow(
-      /"## Variants" is in an unclear code block/
-    );
+    for (const [fence, error] of [
+      [`${FENCE}markdown`, /"## Variants" at line 5 is inside the ``` code block/],
+      [TILDE, /unclear whether "## Variants" at line 5 is quoted/],
+    ] as const)
+      expect(() => parse([...timeline, fence, ...sample])).toThrow(error);
   });
 });
 
@@ -282,51 +305,6 @@ describe('import with --timestamps', () => {
 
   it('still rejects Variants after a real timeline', () => {
     expect(() => parseReplaced([...history, ...sample])).toThrow(/must be the last section/);
-  });
-});
-
-describe('the error for an unclear fence', () => {
-  const front = ['---', 'name: e', '---'];
-  const error = (lines: string[], forImport = false) => {
-    try {
-      parse(lines, { forImport });
-    } catch (e) {
-      return (e as Error).message;
-    }
-    throw new Error('no error');
-  };
-
-  it('gives the file lines of the fences, and a fence the example does not use', () => {
-    const quoted = ['~~~markdown', ...stop, '~~~'];
-    const message = error(
-      [...front, ...history, ...quoted, ...stop, '## Final Report', '~~~', 'Done'],
-      true
-    );
-    expect(message).toContain(
-      'the code fence at line 12 pairs with line 15, but the one at line 19'
-    );
-    expect(message).toContain('quote the example with a ``` fence');
-    expect(message).not.toContain('~~~ fence');
-  });
-
-  it('gives the line of a fence never closed in a variant', () => {
-    const variants = ['## Variants', '### variant_0', 'name: a', '### variant_1', FENCE, 'name: b'];
-    const message = error([...front, ...variants, '### variant_2', 'name: c']);
-    expect(message).toBe(
-      '"### variant_2" is in an unclear code block: the code fence at line 8 is never closed. ' +
-        'Close or remove the stray fence, or quote the example with a ~~~ fence'
-    );
-  });
-
-  it('suggests a longer fence when the example already uses both', () => {
-    const message = error(['## Notes', '~~~', 'x', '~~~', FENCE, ...sample]);
-    expect(message).toContain('the code fence at line 5 is never closed');
-    expect(error(['## Notes', `${FENCE}md`, ...sample, '~~~', 'x', '~~~'])).toContain(
-      'a longer fence than the ones inside it'
-    );
-    expect(error(['## Notes', '~~~md', FENCE, ...sample, '~~~', 'x', '~~~'])).toContain(
-      'a longer fence than the ones inside it'
-    );
   });
 });
 

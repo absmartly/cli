@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.19.0
+
+
+### ⚠ Template changes
+
+* template headings quoted in a template, such as `## Variants` or `### variant_0`, must be in a `~~~` block. In a ``` block they are now an error in `create`, `update`, `restart` and `clone`, where earlier versions read them as real sections
+
+
+### Features
+
+* import historical experiments with `experiments import`, and support switchback, holdout and fully sequential designs
+
+
+### Bug Fixes
+
+* exported templates give a team, unit type, application or metric whose name is a number by its ID
+
 ## [1.3.0](https://github.com/absmartly/cli-ts/compare/cli-v1.2.0...cli-v1.3.0) (2026-04-29)
 
 

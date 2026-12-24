@@ -1,5 +1,7 @@
 import { GROUP_SEQUENTIAL_FIELDS } from '../payload/analysis.js';
 import { numericRef } from '../payload/resolver.js';
+import { TIMELINE_SECTION, isTemplateHeading, parseExperimentMarkdown } from './parser.js';
+import { fenceChar, pairFences, sectionTitle } from './timeline.js';
 import yaml from 'js-yaml';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -74,6 +76,49 @@ function reference(kind: string, name: unknown, id: unknown): string {
   }
   return String(id);
 }
+
+/**
+ * Field text with the code blocks the parser would reject written in another
+ * way that Markdown reads the same: a block that quotes template headings gets
+ * `~~~` fences, and one that holds or misses fences of its own kind gets a
+ * longer, closed pair.
+ */
+function parseableText(text: string, hasTimeline: boolean): string {
+  const lines = text.split('\n');
+  const { blocks, unclosed, misfits, gapped } = pairFences(lines);
+  const result = [...lines];
+  for (let from = 0; from < lines.length; ) {
+    const block = blocks[from]!;
+    let to = from + 1;
+    // Two blocks may touch, so compare the opening line.
+    while (to < lines.length && blocks[to] === block) to++;
+    if (block) {
+      const body = lines.slice(from, to);
+      const isQuote = body.some((line) => isTemplateHeading(line, hasTimeline));
+      const isBroken = body.some((_, index) => misfits.has(from + index));
+      // The parser may reject a heading or a fence next to an unclosed quoted fence.
+      const isUnclear =
+        gapped.has(block) &&
+        (misfits.has(from) ||
+          body.slice(1).some((line) => /^ {0,3}##/.test(line) || fenceChar(line) === '~'));
+      const char = isQuote || isUnclear ? '~' : fenceChar(lines[from]!)!;
+      if (isBroken || char !== fenceChar(lines[from]!)) {
+        const isUnclosed = unclosed === from;
+        const inner = body.slice(1, isUnclosed ? undefined : -1);
+        const runs = inner.map((line) => (fenceChar(line) === char ? fenceLength(line) : 0));
+        const fence = char.repeat(runs.reduce((a, b) => Math.max(a, b + 1), 3));
+        const refence = (line: string) => line.replace(/`{3,}|~{3,}/, fence);
+        result[from] = refence(lines[from]!);
+        if (isUnclosed) result[to - 1] += `\n${fence}`;
+        else result[to - 1] = refence(lines[to - 1]!);
+      }
+    }
+    from = to;
+  }
+  return result.join('\n');
+}
+
+const fenceLength = (line: string) => /`{3,}|~{3,}/.exec(line)![0].length;
 
 export async function experimentToMarkdown(
   experiment: Experiment,
@@ -337,6 +382,7 @@ export async function experimentToMarkdown(
     if (ubId) userLookup.set(ubId, updatedBy.email as string);
   }
 
+  const fencedFields: string[] = [];
   const customFieldValues = exp.custom_section_field_values as
     | Array<Record<string, unknown>>
     | undefined;
@@ -356,6 +402,17 @@ export async function experimentToMarkdown(
         return ((fa.order_index as number) ?? 0) - ((fb.order_index as number) ?? 0);
       });
     if (nonEmpty.length > 0) {
+      const titleOf = (entry: Record<string, unknown>) => {
+        const field = entry.custom_section_field as Record<string, unknown>;
+        return (field.custom_section as Record<string, unknown> | undefined)?.title;
+      };
+      const hasTimeline = nonEmpty.some(
+        (entry) =>
+          titleOf(entry) === TIMELINE_SECTION ||
+          String(entry.value ?? '')
+            .split('\n')
+            .some((line) => sectionTitle(line) === TIMELINE_SECTION)
+      );
       let currentSection = '';
       for (const entry of nonEmpty) {
         const field = entry.custom_section_field as Record<string, unknown>;
@@ -385,10 +442,22 @@ export async function experimentToMarkdown(
         }
 
         parts.push(`\n### ${title}\n\n`);
-        parts.push(`${value}\n`);
+        if (value.split('\n').some(fenceChar)) fencedFields.push(title);
+        parts.push(`${parseableText(value, hasTimeline)}\n`);
       }
     }
   }
 
-  return parts.join('');
+  const markdown = parts.join('');
+  if (fencedFields.length > 0) {
+    try {
+      parseExperimentMarkdown(markdown);
+    } catch (error) {
+      throw new Error(
+        `Cannot export the code blocks in custom field ${fencedFields.map((title) => `"${title}"`).join(', ')} ` +
+          `to a template: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+  return markdown;
 }

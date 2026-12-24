@@ -1,10 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import {
-  fencedLines,
-  parseTimeline,
-  isFullTimestamp,
-  timelineSectionWarnings,
-} from './timeline.js';
+import { pairFences, parseTimeline, isFullTimestamp, timelineSectionWarnings } from './timeline.js';
 import { parseExperimentMarkdown as parseTemplate, type ParseTemplateOptions } from './parser.js';
 import { experimentToMarkdown } from './serializer.js';
 import type { Experiment } from '../types.js';
@@ -229,7 +224,7 @@ still a comment
         parseExperimentMarkdown(`## Timeline\n### create\ntime: 2024-03-01T09:00:00Z\n${heading}\n`)
       ).toThrow(
         `## Timeline must be the last section; move ## ${title} above it, ` +
-          'or put it in a code block if it is part of a note'
+          'or put it in a ~~~ block if it is part of a note'
       );
     }
   });
@@ -359,7 +354,7 @@ time: 2024-03-03T09:00:00Z
   });
 
   it('keeps fenced Variants and action headings in the note', () => {
-    const example = '```\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n```';
+    const example = '~~~\n## Variants\n### stop\ntime: 2020-01-03T09:00:00Z\n~~~';
     const template = parseExperimentMarkdown(
       `## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\n${example}\n`
     );
@@ -368,7 +363,7 @@ time: 2024-03-03T09:00:00Z
     ]);
   });
 
-  it.each(['~~~', '````'])('can quote an Audience JSON block in a %s fence', (fence) => {
+  it.each(['~~~', '~~~~'])('can quote an Audience JSON block in a %s fence', (fence) => {
     const example = [
       `${fence}markdown`,
       '## Audience',
@@ -389,8 +384,8 @@ time: 2024-03-03T09:00:00Z
     expect(template.audience).toBe('{"operator":"and","filters":[]}');
   });
 
-  it('can quote the start of an Audience JSON block in a longer fence', () => {
-    const example = '````markdown\n## Audience\n```json\n````';
+  it('can quote the start of an Audience JSON block', () => {
+    const example = '~~~markdown\n## Audience\n```json\n~~~';
     const template = parseExperimentMarkdown(
       `## Timeline\n### comment\ntime: 2020-01-02T09:00:00Z\n${example}\n`
     );
@@ -410,43 +405,22 @@ time: 2024-03-02T09:00:00Z
     expect(timelineSectionWarnings(entries, ['jira'])).toEqual([]);
   });
 
-  it('still starts an entry at an unfenced action after an unclosed fence', () => {
-    const entries = parseTimeline(`
-### comment
-time: 2024-03-02T09:00:00Z
-\`\`\`
-
-### stop
-time: 2024-03-03T09:00:00Z
-`);
-    expect(entries.map((e) => e.action)).toEqual(['comment', 'stop']);
+  it('numbers the lines of each block as Markdown pairs the fences', () => {
+    const block = ['```', 'x', '```'];
+    const blocks = (lines: string[]) => pairFences(lines).blocks;
+    expect(blocks(['a', ...block, '~~~', '~~~~', 'b'])).toEqual([0, 2, 2, 2, 5, 5, 0]);
+    expect(blocks([...block, ...block])).toEqual([1, 1, 1, 4, 4, 4]);
+    expect(blocks(['````', ...block, '~~~', '````', 'a'])).toEqual([1, 1, 1, 1, 1, 1, 0]);
+    expect(blocks([...block, '```', 'x'])).toEqual([1, 1, 1, 4, 4]);
   });
 
-  it('numbers closed fences, and doubts those a stray fence may have shifted', () => {
-    const block = ['```', 'x', '```'];
-    const closed = { blocks: [0, 2, 2, 2, 5, 5, 0], doubt: 7, cause: 7, partner: undefined };
-    expect(fencedLines(['a', ...block, '~~~', '~~~', 'b'])).toEqual(closed);
-    expect(fencedLines(['a', ...block, '~~~', '~~~~', 'b'])).toEqual(closed);
-    // The stray fence is never closed, or pairs with one and leaves another open.
-    expect(fencedLines([...block, '```'])).toEqual({
-      blocks: Array(4).fill(0),
-      doubt: 0,
-      cause: 3,
-      partner: 2,
-    });
-    expect(fencedLines([...block, '```', '```js', '```'])).toEqual({
-      blocks: Array(6).fill(0),
-      doubt: 0,
-      cause: 4,
-      partner: 2,
-    });
-    // Only an opening fence can have a language, so the blocks before it are right.
-    expect(fencedLines([...block, '```js', 'x', '```', '```'])).toEqual({
-      blocks: [1, 1, 1, 4, 4, 4, 0],
-      doubt: 6,
-      cause: 6,
-      partner: undefined,
-    });
+  it('points out the fences that do not fit', () => {
+    const misfits = (lines: string[]) => [...pairFences(lines).misfits];
+    expect(misfits(['```', 'x', '```', '~~~md', '```json', '~~~'])).toEqual([]);
+    expect(misfits(['```', 'x', '```', '```'])).toEqual([3]);
+    expect(misfits(['~~~', '~~~md', '~~~'])).toEqual([1]);
+    expect(misfits(['~~~', 'x', '~~~~'])).toEqual([2]);
+    expect(misfits(['```', 'x', '````'])).toEqual([]);
   });
 });
 

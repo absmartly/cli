@@ -18,20 +18,17 @@ describe('parseExperimentMarkdown', () => {
     '```',
   ].join('\n');
 
-  it('rejects a stray fence in a description that may quote the sections after it', () => {
+  it('rejects a stray fence in a description that hides the sections after it', () => {
     expect(() => parseExperimentMarkdown(`## Description\n\`\`\`\n${variantsAndAudience}`)).toThrow(
-      '"## Variants" is in an unclear code block: the code fence at line 2 pairs with line 11, ' +
-        'but the one at line 9 does not pair up, so one of them is stray'
+      '"## Variants" at line 3 is inside the ``` code block opened at line 2'
     );
   });
 
   it('rejects sections after the timeline even when a comment has a stray fence', () => {
-    expect(() =>
-      parseExperimentMarkdown(
-        `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`,
-        { forImport: true }
-      )
-    ).toThrow(/"## Variants" after ## Timeline .* stray fence.*, or move the section above/);
+    const lines = `## Timeline\n### comment\ntime: 2020-01-01T09:00:00Z\n\`\`\`\n${variantsAndAudience}`;
+    expect(() => parseExperimentMarkdown(lines, { forImport: true })).toThrow(
+      '"## Variants" at line 5 is inside the ``` code block opened at line 4'
+    );
   });
 
   it('should parse frontmatter fields', () => {
@@ -340,6 +337,23 @@ dash-key: e
     // ratio however fast the runner is.
     const parse = (md: (n: number) => string) => (n: number) => parseExperimentMarkdown(md(n));
 
+    const attempt = (md: (n: number) => string) => (n: number) => {
+      try {
+        parseExperimentMarkdown(md(n));
+      } catch {
+        // Some inputs are rejected; it is the work before that which counts.
+      }
+    };
+
+    it('fences that do not pair up around many quoted headings', () => {
+      const quote = '~~~\n## Variants\n```\n~~~\n';
+      for (const start of ['', '~~~~md\n', '```\n~~~\n```\n'])
+        expectLinear(
+          attempt((n) => start + quote.repeat(n)),
+          10_000
+        );
+    });
+
     it('key/value line with many underscores and no colon', () => {
       // The old key regex backtracked exponentially: 40 pairs already took
       // hours, so a generous absolute bound still proves the fix.
@@ -377,7 +391,7 @@ dash-key: e
       );
       expectLinear(
         parse((n) =>
-          '## Variants\n```\n## Metrics\n### variant_0\n```\n### variant_1\nname: b\n'.repeat(n)
+          '## Variants\n~~~\n## Metrics\n### variant_0\n~~~\n### variant_1\nname: b\n'.repeat(n)
         ),
         2_500
       );
@@ -391,7 +405,7 @@ dash-key: e
     });
 
     it('many quoted sections after a real one', () => {
-      const quoted = '```md\n## Variants\n### variant_9\n## Audience\n```\n';
+      const quoted = '~~~md\n## Variants\n### variant_9\n## Audience\n~~~\n';
       for (const title of ['Variants', 'Audience']) {
         expectLinear(
           parse((n) => `## ${title}\n${`${quoted}### variant_1\nname: b\n`.repeat(n)}`),
@@ -401,13 +415,6 @@ dash-key: e
     });
 
     it('a stray fence before many sections', () => {
-      const attempt = (md: (n: number) => string) => (n: number) => {
-        try {
-          parseExperimentMarkdown(md(n));
-        } catch {
-          // The second input is rejected; it is the work before that which counts.
-        }
-      };
       expectLinear(
         attempt((n) => '## Notes\n```\n' + '## S\n### F\nv\nk: v\n'.repeat(n)),
         5_000
@@ -434,18 +441,18 @@ dash-key: e
 
     it('long fences around many Audience blocks', () => {
       expectLinear(
-        parse((n) => '````x\n## Audience\n```json\n{}\n```\n````\n'.repeat(n)),
+        parse((n) => '~~~~x\n## Audience\n```json\n{}\n```\n~~~~\n'.repeat(n)),
         10_000
       );
       expectLinear(
-        parse((n) => '`'.repeat(n) + '\n' + '## Audience\n```json\n```\n'.repeat(n / 10)),
+        attempt((n) => '~'.repeat(n) + '\n' + '## Audience\n```json\n```\n'.repeat(n / 10)),
         25_000
       );
     });
 
     it('audience json fence with no closing fence', () => {
       expectLinear(
-        parse((n) => '## Audience\n```json' + '\n'.repeat(n) + 'x'),
+        attempt((n) => '## Audience\n```json' + '\n'.repeat(n) + 'x'),
         25_000
       );
     });
@@ -500,7 +507,7 @@ dash-key: e
 });
 
 describe('fenced examples in sections', () => {
-  const example = '```markdown\n## Description\n### Hypothesis\nname: example\n```\n';
+  const example = '~~~markdown\n## Description\n### Hypothesis\nname: example\n~~~\n';
 
   it('keeps the fields of a Basic Info section', () => {
     const result = parseExperimentMarkdown(`## Basic Info\nname: exp\n\n${example}`);
@@ -508,7 +515,7 @@ describe('fenced examples in sections', () => {
   });
 
   it('keeps an example with only field headings in a custom field value', () => {
-    const quoted = '```markdown\n### Hypothesis\nname: example\n```';
+    const quoted = '~~~markdown\n### Hypothesis\nname: example\n~~~';
     const result = parseExperimentMarkdown(`## Description\n### Notes\nSee:\n${quoted}\n`);
     expect(result.custom_fields).toEqual({ Notes: `See:\n${quoted}` });
   });
@@ -524,7 +531,7 @@ describe('fenced examples in sections', () => {
   });
 
   it('keeps the variants after a quoted example of several sections', () => {
-    const quoted = '```markdown\n## Variants\n### variant_9\n## Audience\n{}\n```\n';
+    const quoted = '~~~markdown\n## Variants\n### variant_9\n## Audience\n{}\n~~~\n';
     const result = parseExperimentMarkdown(
       `## Variants\n### variant_0\nname: a\n${quoted}### variant_1\n\`\`\`yaml\n## arm\nname: b\n\`\`\`\n`
     );
@@ -532,13 +539,13 @@ describe('fenced examples in sections', () => {
   });
 
   it('finds the audience after a quoted example in its section', () => {
-    const quoted = '```markdown\n## Variants\n### variant_0\n## Audience\n{}\n```\n';
+    const quoted = '~~~markdown\n## Variants\n### variant_0\n## Audience\n{}\n~~~\n';
     const result = parseExperimentMarkdown(`## Audience\n${quoted}\`\`\`json\n{"x":1}\n\`\`\`\n`);
     expect(result.audience).toBe('{"x":1}');
   });
 
   it('does not let a quoted Variants or Audience replace the real one', () => {
-    const quoted = '```markdown\n## Variants\n### variant_0\nname: example\n## Audience\n{}\n```\n';
+    const quoted = '~~~markdown\n## Variants\n### variant_0\nname: example\n## Audience\n{}\n~~~\n';
     const real =
       '## Variants\n### variant_0\nname: a\n## Audience\n~~~\n```json\n{"x":1}\n```\n~~~\n';
     for (const md of [`${real}## Description\n${quoted}`, `## Description\n${quoted}${real}`]) {
@@ -551,7 +558,7 @@ describe('fenced examples in sections', () => {
   it('does not read a fenced variant as a real one', () => {
     const result = parseExperimentMarkdown(
       '## Variants\n### variant_0\nname: a\n### variant_1\nname: b\n' +
-        '```markdown\n## Example\n### variant_2\nname: example\n```\n'
+        '~~~markdown\n## Example\n### variant_2\nname: example\n~~~\n'
     );
     expect(result.variants!.map((v) => v.name)).toEqual(['a', 'b']);
   });
@@ -595,10 +602,10 @@ describe('a stray code fence', () => {
     'time: 2020-01-01T09:00:00Z',
     '',
     'Draft:',
-    FENCE,
+    '~~~md',
     '### stop',
     'time: 2020-01-04T09:00:00Z',
-    FENCE,
+    '~~~',
     '### comment',
     'time: 2020-01-02T09:00:00Z',
     'Looks fine',
@@ -615,10 +622,6 @@ describe('a stray code fence', () => {
   ];
   const parse = (lines: string[], forImport = false) =>
     parseExperimentMarkdown(lines.join('\n'), { forImport });
-  const result = (lines: string[], forImport = false) => {
-    const { variants: arms, audience: filter, timeline: entries } = parse(lines, forImport);
-    return { arms, filter, actions: entries?.map((entry) => [entry.action, entry.time]) };
-  };
 
   it.each([
     ['prose before the json fence', audience],
@@ -627,29 +630,29 @@ describe('a stray code fence', () => {
   ])('in a description is an error before an audience with %s', (_, section) => {
     const lines = (stray: string[]) => ['## Description', ...stray, ...variants, ...section];
     expect(parse(lines([])).variants!.map((v) => v.name)).toEqual(['a', 'b', 'c']);
-    expect(() => parse(lines([FENCE]))).toThrow(/"## Variants" is in an unclear code block/);
+    expect(() => parse(lines([FENCE]))).toThrow(
+      /"## Variants" at line 3 is inside the ``` code block/
+    );
   });
 
   it('in a timeline comment is an error when it could hide Variants', () => {
     const comment = timeline.slice(0, 3);
     expect(() => parse([...comment, FENCE, ...variants], true)).toThrow(
-      '"## Variants" after ## Timeline is in an unclear code block: the code fence at line 4 pairs with line 12, ' +
-        'but the one at line 9 does not pair up, so one of them is stray. Close or remove the stray fence, or quote the example with a ~~~ fence, or move the section above ## Timeline'
+      '"## Variants" at line 5 is inside the ``` code block opened at line 4'
     );
   });
 
   it('later in the file makes an earlier quoted Variants an error', () => {
-    const quoted = [FENCE, '## Variants', FENCE];
+    const quoted = ['~~~', ...audience, '~~~'];
     expect(() => parse([...timeline, ...quoted], true)).not.toThrow();
-    expect(() => parse([...timeline, ...quoted, 'x', FENCE], true)).toThrow(/unclear code block/);
-    for (const outer of ['~~~', '````'])
-      expect(() => parse([...timeline, outer, ...audience, outer], true)).not.toThrow();
+    for (const stray of [FENCE, '~~~'])
+      expect(() => parse([...timeline, ...quoted, 'x', stray], true)).toThrow(/does not match/);
   });
 
   it.each([FENCE, '~~~'])('%s before a quoted entry never makes it a real one', (fence) => {
-    const quoted = [fence, '### stop', 'time: 2020-01-04T09:00:00Z', fence];
+    const quoted = ['~~~', '### stop', 'time: 2020-01-04T09:00:00Z', '~~~'];
     const lines = [...timeline.slice(0, 3), 'note', fence, ...quoted];
-    expect(() => parse(lines, true)).toThrow(/"### stop" after ## Timeline is in an unclear/);
+    expect(() => parse(lines, true)).toThrow(/"### stop"/);
   });
 
   it('in the Audience block is an error rather than part of the audience', () => {
@@ -658,63 +661,10 @@ describe('a stray code fence', () => {
       ['## Audience', `${FENCE}json`, `${FENCE}json`, json, FENCE],
       ['## Audience', `${FENCE}json`, 'prose', json, FENCE, FENCE, 'x'],
     ])
-      expect(() => parse(lines)).toThrow(/The ## Audience .*stray/);
+      expect(() => parse(lines)).toThrow(/stray/);
     // As on main, a clear block that is not JSON is sent as-is, with a warning.
     expect(parse(['## Audience', `${FENCE}json`, '{oops', FENCE]).audience).toBe('{oops');
   });
-
-  const templates: Array<[string, boolean, string[]]> = [
-    [
-      'create',
-      false,
-      ['---', 'name: exp', '---', '## Description', '### Hypothesis', 'It helps.', FENCE, 'code']
-        .concat([FENCE, 'More.'])
-        .concat(variants, audience, ['## JIRA', '### URL', 'https://x']),
-    ],
-    [
-      'create, audience first',
-      false,
-      ['---', 'name: exp', '---', ...audience, ...variants, '## Description', '### Why', 'x'],
-    ],
-    ['import', true, ['---', 'name: exp', '---', ...variants, ...audience, ...timeline]],
-  ];
-  it.each(templates)(
-    'at any line of a %s template never loses a section',
-    (_, forImport, lines) => {
-      const expected = result(lines, forImport);
-      expect(expected.arms!.map((v) => v.name)).toEqual(['a', 'b', 'c']);
-      expect(expected.filter).toBe('{"filter":[]}');
-      // Between the lines of these blocks, a fence closes the block itself.
-      const ownFences = new Set<number>();
-      for (const info of ['yaml', 'json']) {
-        const from = lines.indexOf(FENCE + info);
-        for (let at = from + 1; at <= lines.indexOf(FENCE, from); at++) ownFences.add(at);
-      }
-      const thrown: number[] = [];
-      for (let at = 0; at <= lines.length; at++) {
-        if (ownFences.has(at)) continue;
-        for (const stray of [FENCE, '~~~']) {
-          let actual;
-          try {
-            actual = result([...lines.slice(0, at), stray, ...lines.slice(at)], forImport);
-          } catch (error) {
-            if (at > 2) expect((error as Error).message).toMatch(/fence|code block/);
-            thrown.push(at);
-            continue;
-          }
-          expect(actual, `${stray} before line ${at}`).toEqual(expected);
-        }
-      }
-      // After the last section that matters, a stray fence is no error. In an
-      // import, an unclosed fence at the end may instead mean that an earlier
-      // fence was the stray one, which would make the quoted ### stop real.
-      if (!forImport) {
-        const last = lines.indexOf('## Variants');
-        const next = lines.findIndex((line, at) => at > last && /^## (?!Audience)/.test(line));
-        expect(thrown.filter((at) => at > next)).toEqual([]);
-      }
-    }
-  );
 });
 
 describe('a timeline outside experiments import', () => {
@@ -729,7 +679,7 @@ describe('a timeline outside experiments import', () => {
     ['a bad time', '### create\ntime: 2020-01-01T9:00\n### start\ntime: end_date\n'],
     ['a missing time', '### create\ntime: start_date\n### stop\nreason: testing\n'],
     ['an unknown key', '### comment\nexisting: alert\n### start\ntime: start_date\n'],
-    ['a stray fence', '### create\ntime: start_date\n```\n### start\ntime: end_date\n```\n```js\n'],
+    ['a stray fence', '### create\ntime: start_date\n### start\ntime: end_date\n```js\n'],
   ])('is ignored with a warning when it has %s', (_, body) => {
     const template = parseExperimentMarkdown(`${head}## Timeline\n${body}`);
     expect(template.variants!.map((v) => v.name)).toEqual(['a', 'b']);

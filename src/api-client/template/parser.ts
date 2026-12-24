@@ -8,17 +8,15 @@ import {
 } from './scan.js';
 import {
   fenceChar,
-  fencedLines,
   hasTimedEntry,
   isActionHeading,
   isReplacedTimeline,
   looksLikeTimeline,
   opensCode,
   parseTimeline,
-  possibleBlocks,
+  pairFences,
   sectionTitle,
   splitsEntry,
-  startsEntry,
   startsTimedEntry,
   type Blocks,
   type Fences,
@@ -48,6 +46,12 @@ const CRITICAL_SECTIONS = new Set(['Variants', 'Audience']);
 const isHeading = (line: string) =>
   line.startsWith('## ') || isKnownSection(line) || sectionTitle(line) === TIMELINE_SECTION;
 const isSubheading = (line: string) => /^ {0,3}###/.test(line);
+/** A heading of the template itself; quoted, it must be in a `~~~` block. */
+export const isTemplateHeading = (line: string, hasTimeline: boolean) =>
+  isKnownSection(line) ||
+  sectionTitle(line) === TIMELINE_SECTION ||
+  /^ {0,3}### variant_\d+\s*$/.test(line) ||
+  (hasTimeline && isActionHeading(line));
 
 interface Section {
   title: string;
@@ -172,15 +176,15 @@ export interface ParseTemplateOptions {
 
 function isTimeline(
   lines: string[],
-  blocks: Blocks,
+  fences: Fences,
   { title, at, to }: Section,
   options: ParseTemplateOptions
 ): boolean {
   if (title !== TIMELINE_SECTION) return false;
-  if (!options.forImport) return hasTimedEntry(lines, blocks, at + 1, to);
+  if (!options.forImport) return hasTimedEntry(lines, fences, at + 1, to);
   return (options.ignoreTimeline ? isReplacedTimeline : looksLikeTimeline)(
     lines,
-    blocks,
+    fences,
     at + 1,
     to
   );
@@ -252,148 +256,155 @@ interface Body {
   warnings: string[];
 }
 
-/**
- * Reads the body of the template. When a stray code fence leaves lines in
- * doubt, every way to read them must give the same variants, audience and
- * import timeline; otherwise the file is rejected.
- */
+/** Checks the fences of the body, then reads its sections. */
 function readBody(
   base: ExperimentTemplate,
   lines: string[],
   firstLine: number,
   options: ParseTemplateOptions
 ): Body {
-  let fences = fencedLines(lines);
-  for (const section of bodySections(lines, fences.blocks)) {
-    if (!isTimeline(lines, fences.blocks, section, options)) continue;
-    fences = fencedLines(lines, section.at);
-    break;
-  }
-  const { doubt } = fences;
-  const [blocks, ...others] = possibleBlocks(lines, fences);
-  if (others.length === 0) return readSections(base, lines, blocks!, options);
-  const where = whereUnclear(lines, fences, firstLine);
-
-  let body: Body | undefined;
-  let problem: unknown;
-  const important = (blocksToRead: Blocks) => {
-    try {
-      const reading = readSections(base, lines, blocksToRead, options);
-      body ??= reading;
-      const { variants, audience, timeline } = reading.template;
-      return JSON.stringify([variants, audience, options.forImport && timeline]);
-    } catch (error) {
-      problem ??= error;
-      return `error: ${error instanceof Error ? error.message : error}`;
+  const fences = pairFences(lines);
+  const hasTimeline = hasTimelineHeading(lines, fences.blocks);
+  checkQuotedHeadings(lines, fences.blocks, hasTimeline, firstLine);
+  let notesFrom = lines.length;
+  if (options.forImport) {
+    for (const section of bodySections(lines, fences.blocks)) {
+      if (!isTimeline(lines, fences, section, options)) continue;
+      notesFrom = section.at;
+      break;
     }
-  };
-  const expected = important(blocks!);
-  if (!others.every((other) => important(other) === expected)) {
-    throw (
-      unclearError(lines, doubt, where, options) ?? problem ?? new Error(UNCLEAR_FENCES + where)
-    );
   }
-  if (!body) throw problem;
-
-  const { template, warnings } = body;
-  const isInAudience = [...bodySections(lines, blocks!)].some(
-    ({ title, at, to }) => title === 'Audience' && doubt > at && doubt < to
-  );
-  if (isInAudience && template.audience !== base.audience && !isJson(template.audience)) {
-    throw new Error(
-      'The ## Audience block is not valid JSON, and a stray code fence makes it unclear' + where
-    );
+  checkStrayFences(lines, fences, hasTimeline, notesFrom, firstLine);
+  const examples = exampleBlocks(lines, fences.blocks, hasTimeline);
+  const body = readSections(base, lines, fences, examples, options);
+  // These are valid examples, but also what a stray fence can leave behind when
+  // it hides a custom section or field.
+  if (fences.longClosers.size + fences.gapped.size > 0) {
+    for (const [index, line] of lines.slice(0, notesFrom).entries()) {
+      const block = fences.blocks[index]!;
+      if (!block || examples.get(block) !== 'other') continue;
+      if (!isHeading(line) && !isSubheading(line)) continue;
+      body.warnings.push(
+        `"${line.trim()}" at line ${firstLine + index} is in a code block, so it is not read as a section or field`
+      );
+    }
   }
-  const quoted = readSections(base, lines, others[0]!, options).template;
-  const settings = Object.keys(template).filter(
-    (key) =>
-      key !== 'custom_fields' &&
-      JSON.stringify(template[key as keyof ExperimentTemplate]) !==
-        JSON.stringify(quoted[key as keyof ExperimentTemplate])
-  );
-  if (settings.length > 0) {
-    warnings.push(
-      `A stray code fence makes it unclear whether ${settings.join(', ')} is part of an example; ` +
-        'it is used. Close the stray fence'
-    );
-  }
-  return { template, warnings };
+  return body;
 }
 
-const UNCLEAR_FENCES =
-  'A stray code fence makes it unclear which variants, audience or timeline entries are examples';
+const hasTimelineHeading = (lines: string[], blocks: Blocks) =>
+  lines.some((line, index) => !blocks[index] && sectionTitle(line) === TIMELINE_SECTION);
 
 /**
- * Where the fences stop pairing up clearly, as file line numbers, and how to
- * fix it, without suggesting a fence character the fences in doubt already use.
+ * Rejects a template heading in a ``` block. A stray ``` shifts the pairs after
+ * it, so a real heading would otherwise be lost as quoted text.
  */
-function whereUnclear(
+function checkQuotedHeadings(
   lines: string[],
-  { doubt, cause, partner }: Fences,
+  blocks: Blocks,
+  hasTimeline: boolean,
   firstLine: number
-): string {
-  const at = (index: number) => `line ${firstLine + index}`;
-  const chars = new Set<string | undefined>();
-  // An unclosed fence quotes the rest of the file.
-  const last = cause === doubt ? lines.length - 1 : Math.max(cause, partner ?? doubt);
-  for (let index = doubt; index <= last; index++) chars.add(fenceChar(lines[index]!));
-  const quote = chars.has('~')
-    ? chars.has('`')
-      ? 'a longer fence than the ones inside it'
-      : 'a ``` fence'
-    : 'a ~~~ fence';
-  const where =
-    cause === doubt
-      ? `the code fence at ${at(doubt)} is never closed`
-      : partner === undefined
-        ? `the code fences at ${at(doubt)} and ${at(cause)} do not pair up, so one of them is stray`
-        : `the code fence at ${at(doubt)} pairs with ${at(partner)}, but the one at ${at(cause)} ` +
-          'does not pair up, so one of them is stray';
-  return `: ${where}. Close or remove the stray fence, or quote the example with ${quote}`;
-}
-
-function isJson(text: string | undefined): boolean {
-  try {
-    JSON.parse(text ?? '');
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** The error for the first important heading in doubt, if there is one. */
-function unclearError(
-  lines: string[],
-  doubt: number,
-  where: string,
-  options: ParseTemplateOptions
-): Error | undefined {
-  const timelineAt = options.forImport
-    ? lines.findIndex((line) => sectionTitle(line) === TIMELINE_SECTION)
-    : -1;
-  for (let index = doubt; index < lines.length; index++) {
-    const line = lines[index]!;
-    const title = sectionTitle(line);
-    const inTimeline = timelineAt !== -1 && index > timelineAt;
-    const isSection = title !== undefined && (CRITICAL_SECTIONS.has(title) || index === timelineAt);
-    const isEntry = inTimeline && !options.ignoreTimeline && startsEntry(lines, index);
-    if (!isSection && !isEntry && !/^### variant_\d+\s*$/.test(line)) continue;
-    return new Error(
-      `"${line.trim()}" ${inTimeline ? `after ## ${TIMELINE_SECTION} ` : ''}is in an unclear code block` +
-        where +
-        (inTimeline && isSection ? `, or move the section above ## ${TIMELINE_SECTION}` : '')
+): void {
+  let isTilde = false;
+  for (const [index, line] of lines.entries()) {
+    const block = blocks[index]!;
+    if (block === index + 1) isTilde = fenceChar(line) === '~';
+    if (!block || isTilde || !isTemplateHeading(line, hasTimeline)) continue;
+    throw new Error(
+      `"${line.trim()}" at line ${firstLine + index} is inside the \`\`\` code block opened at line ` +
+        `${firstLine + block - 1}. Put the example in a ~~~ block or, if the \`\`\` is stray, remove it`
     );
   }
-  return undefined;
 }
 
-/** Reads the sections of the body over the settings in `base`, for one reading of its fences. */
+/**
+ * Rejects fences that do not pair up when that may hide or expose a heading or
+ * a setting. A template heading is only in doubt after a `~~~`: a stray ```
+ * leaves the others outside every block or fails checkQuotedHeadings. Lines
+ * from `notesFrom` on are import notes, where other headings are plain text.
+ */
+function checkStrayFences(
+  lines: string[],
+  { blocks, misfits, gapped }: Fences,
+  hasTimeline: boolean,
+  notesFrom: number,
+  firstLine: number
+): void {
+  const [anyMisfit] = misfits;
+  if (anyMisfit === undefined && gapped.size === 0) return;
+  const fail = (fence: number, index: number) => {
+    throw new Error(
+      `The code fence at line ${firstLine + fence} does not match the fences around it, so it is unclear ` +
+        `whether "${lines[index]!.trim()}" at line ${firstLine + index} is quoted. ` +
+        'Close the block with a fence as long as its opening one, or remove the stray fence'
+    );
+  };
+  let hasTilde = false;
+  let section: string | undefined;
+  let isFieldText = false;
+  // Since the last heading that is certain:
+  let hasFence = false;
+  let misfit: number | undefined;
+  let doubtful: number | undefined;
+  for (const [index, line] of lines.entries()) {
+    const char = fenceChar(line);
+    if (char) {
+      hasFence = true;
+      if (char === '~') hasTilde = true;
+      if (misfits.has(index) && index < notesFrom) misfit ??= index;
+    } else if (isTemplateHeading(line, hasTimeline)) {
+      if (hasTilde && anyMisfit !== undefined) fail(anyMisfit, index);
+      if (gapped.has(blocks[index]!)) fail(blocks[index]! - 1, index);
+      hasFence = false;
+      misfit = doubtful = undefined;
+    } else if (hasFence && index < notesFrom && line.trim() !== '') {
+      const isDoubtful =
+        isHeading(line) ||
+        isSubheading(line) ||
+        (!isFieldText && (section === 'Audience' || /^(?:\w+:|\s*-\s|!\[)/.test(line)));
+      if (isDoubtful) {
+        // The block may have been opened by a stray fence before the quoted one.
+        if (gapped.has(blocks[index]!)) fail(blocks[index]! - 1, index);
+        doubtful ??= index;
+      }
+    }
+    if (misfit !== undefined && doubtful !== undefined) fail(misfit, doubtful);
+    if (blocks[index]) continue;
+    if (isHeading(line)) [section, isFieldText] = [sectionTitle(line), false];
+    else if (isSubheading(line)) isFieldText = section !== 'Variants';
+  }
+}
+
+/**
+ * The blocks that quote headings, by the line that opens them: with a template
+ * heading, or with others in a block that does not hold code.
+ */
+function exampleBlocks(
+  lines: string[],
+  blocks: Blocks,
+  hasTimeline: boolean
+): Map<number, 'template' | 'other'> {
+  const examples = new Map<number, 'template' | 'other'>();
+  let isCode = false;
+  for (const [index, line] of lines.entries()) {
+    const block = blocks[index]!;
+    if (block === index + 1) isCode = opensCode(line);
+    if (!block || examples.get(block) === 'template') continue;
+    if (isTemplateHeading(line, hasTimeline)) examples.set(block, 'template');
+    else if (!isCode && (isHeading(line) || isSubheading(line))) examples.set(block, 'other');
+  }
+  return examples;
+}
+
+/** Reads the sections of the body over the settings in `base`. */
 function readSections(
   base: ExperimentTemplate,
   lines: string[],
-  blocks: Blocks,
+  fences: Fences,
+  examples: ReadonlyMap<number, unknown>,
   options: ParseTemplateOptions
 ): Body {
+  const { blocks } = fences;
   const template = { ...base, custom_fields: { ...base.custom_fields } };
   const warnings: string[] = [];
   const sections = new Map<string, Section>();
@@ -405,7 +416,7 @@ function readSections(
     if (timelineAt !== -1) {
       // Notes of an ignored timeline never replace a section before it.
       if (!isCritical) key = `\nafter ${title}`;
-    } else if (isTimeline(lines, blocks, section, options)) {
+    } else if (isTimeline(lines, fences, section, options)) {
       timelineAt = at;
       if (options.forImport) break;
       warnings.push(`## ${TIMELINE_SECTION} is only used by experiments import and is ignored`);
@@ -418,9 +429,15 @@ function readSections(
   }
 
   for (const section of sections.values()) {
-    applySection(template, section, sectionText(lines, blocks, section), timelineAt, warnings);
+    applySection(
+      template,
+      section,
+      sectionText(lines, blocks, examples, section),
+      timelineAt,
+      warnings
+    );
   }
-  // Without this, a file with its real variants in a code block would silently
+  // Without this, a file with its real variants in a ~~~ block would silently
   // send the default ones.
   for (const [index, line] of lines
     .slice(0, timelineAt === -1 ? undefined : timelineAt)
@@ -434,7 +451,7 @@ function readSections(
   if (options.forImport && timelineAt !== -1) {
     const from = timelineAt + 1;
     // Notes may hold their own `##` headings, so a timeline runs to the end.
-    checkTimeline(lines, blocks, from, options, warnings);
+    checkTimeline(lines, fences, from, options, warnings);
     template.timeline = options.ignoreTimeline
       ? []
       : parseTimeline(lines.slice(from).join('\n'), blocks.slice(from));
@@ -449,7 +466,7 @@ function readSections(
  */
 function checkTimeline(
   lines: string[],
-  blocks: Blocks,
+  fences: Fences,
   from: number,
   options: ParseTemplateOptions,
   warnings: string[]
@@ -457,17 +474,17 @@ function checkTimeline(
   if (options.ignoreTimeline)
     warnings.push(`## ${TIMELINE_SECTION} is replaced by --timestamps and is ignored`);
   for (let index = from; index < lines.length; index++) {
-    if (blocks[index]) continue;
-    if (!options.ignoreTimeline && splitsEntry(lines, index)) {
+    if (!options.ignoreTimeline && splitsEntry(lines, fences, index)) {
       throw new Error(
         `A code fence in ## ${TIMELINE_SECTION} cuts off the metadata after it; close or remove the stray fence`
       );
     }
+    if (fences.blocks[index]) continue;
     const title = sectionTitle(lines[index]!);
     if (title && CRITICAL_SECTIONS.has(title)) {
       throw new Error(
         `## ${TIMELINE_SECTION} must be the last section; move ## ${title} above it, ` +
-          'or put it in a code block if it is part of a note'
+          'or put it in a ~~~ block if it is part of a note'
       );
     }
     if (title && options.ignoreTimeline) {
@@ -487,18 +504,12 @@ interface SectionText {
   withoutExamples: string;
 }
 
-function sectionText(lines: string[], blocks: Blocks, { at, to }: Section): SectionText {
-  const examples = new Set<number>();
-  let current = 0;
-  let isCode = false;
-  for (let i = at + 1; i < to; i++) {
-    const block = blocks[i]!;
-    if (block !== current) {
-      current = block;
-      isCode = block > 0 && opensCode(lines[block - 1]!);
-    }
-    if (block && !isCode && (isHeading(lines[i]!) || isSubheading(lines[i]!))) examples.add(block);
-  }
+function sectionText(
+  lines: string[],
+  blocks: Blocks,
+  examples: ReadonlyMap<number, unknown>,
+  { at, to }: Section
+): SectionText {
   const text = (isBlanked: (block: number) => boolean) => {
     let result = '';
     for (let i = at + 1; i < to; i++) {

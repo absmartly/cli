@@ -89,105 +89,79 @@ export function opensCode(line: string): boolean {
 const closes = (delimiter: Delimiter, open: Delimiter) =>
   delimiter.isBare && delimiter.char === open.char && delimiter.length >= open.length;
 
+/** The quoted fence that is still open after `delimiter`. */
+const innerAfter = (inner: Delimiter | undefined, delimiter: Delimiter) =>
+  !inner ? delimiter : closes(delimiter, inner) ? undefined : inner;
+
 /** Per line, 0 outside a code block, or the number (from 1) of the line that opens its block. */
 export type Blocks = number[];
 
-/**
- * Pairs the code fences from line `from` on as Markdown does; an unclosed block
- * runs to the end. A stray fence shifts every pair after it, which shows as
- * - a block that is never closed,
- * - an opening fence inside a block it could not be part of, or
- * - a bare longer fence around a block that its closing fence would close.
- * `doubt` is then the first fence that may be the stray one: the pairs before
- * the last fence that can only be an opening one are right.
- */
-function pairFences(lines: string[], from = 0): Pairing {
+export interface Fences {
+  blocks: Blocks;
+  /** Opening line of a block that is never closed. */
+  unclosed: number | undefined;
+  /**
+   * Fences that suggest a stray one, such as one that is never closed, or that
+   * opens a block inside another it could close.
+   */
+  misfits: Set<number>;
+  /** Closing backtick fences longer than their opening one: valid, but rarely meant. */
+  longClosers: Set<number>;
+  /**
+   * Blocks, by number, that quote a fence nothing in them closes. The start of
+   * a ``` block is a normal thing to quote in a `~~~` one, so it does not count.
+   */
+  gapped: Set<number>;
+}
+
+/** Pairs the code fences as Markdown does; an unclosed block runs to the end. */
+export function pairFences(lines: string[]): Fences {
   const blocks = new Array<number>(lines.length).fill(0);
-  const closers = new Map<number, number>();
-  let doubt = lines.length;
-  let cause = lines.length;
-  const suspect = (at: number, line: number) => {
-    if (at < doubt) [doubt, cause] = [at, line];
-  };
-  const suspects: { '`'?: number | undefined; '~'?: number | undefined } = {};
-  let open: (Delimiter & { from: number }) | undefined;
-  // The block that would be open if the fence that opened `open` were not there.
+  const misfits = new Set<number>();
+  const longClosers = new Set<number>();
+  const gapped = new Set<number>();
+  let swallowing: number | undefined;
+  // Blocks with an unclosed quoted fence or a longer closing one.
+  let odd = 0;
+  let open: (Delimiter & { at: number }) | undefined;
+  // A fence quoted in the open block that no quoted fence closes.
   let inner: Delimiter | undefined;
-  for (let i = from; i < lines.length; i++) {
-    const delimiter = delimiterOf(lines[i]!);
-    if (open) blocks[i] = open.from + 1;
+  let innerTilde: Delimiter | undefined;
+  for (const [at, line] of lines.entries()) {
+    const delimiter = delimiterOf(line);
+    if (delimiter && !open) {
+      open = { ...delimiter, at };
+      inner = innerTilde = undefined;
+      blocks[at] = at + 1;
+      continue;
+    }
+    if (!open) continue;
+    blocks[at] = open.at + 1;
     if (!delimiter) continue;
-    if (!open) {
-      open = { ...delimiter, from: i };
-      inner = undefined;
-      blocks[i] = i + 1;
-      if (!delimiter.isBare) suspects[delimiter.char] = i;
-      else suspects[delimiter.char] ??= i;
-    } else if (closes(delimiter, open)) {
-      if (inner && open.isBare && closes(delimiter, inner))
-        suspect(suspects[open.char] ?? open.from, i);
-      if (open.isCode) suspects[open.char] = undefined;
-      if (inner && inner.char !== open.char) suspects[inner.char] ??= open.from;
-      closers.set(open.from, i);
+    if (closes(delimiter, open)) {
+      if (open.char === '`' ? inner : innerTilde || inner?.char === '~') gapped.add(open.at + 1);
+      // The quoted fence could be the real opener, and this block the stray one.
+      if (open.char === '~' ? innerTilde : inner?.isBare && inner.char === '`')
+        misfits.add(open.at);
+      if (open.char === '`' && innerTilde) swallowing ??= open.at;
+      const isLonger = delimiter.length > open.length;
+      if (isLonger) (delimiter.char === '~' ? misfits : longClosers).add(at);
+      if (inner || isLonger) odd++;
       open = undefined;
     } else if (delimiter.char === open.char && delimiter.length >= open.length) {
-      suspect(suspects[open.char] ?? open.from, i);
-    } else if (!inner) {
-      inner = delimiter;
-    } else if (closes(delimiter, inner)) {
-      inner = undefined;
+      misfits.add(at);
+    } else {
+      inner = innerAfter(inner, delimiter);
+      if (delimiter.char === '~') innerTilde = innerAfter(innerTilde, delimiter);
     }
   }
-  if (open) suspect(suspects[open.char] ?? open.from, open.from);
-  return { blocks, doubt, cause, closers };
-}
-
-interface Pairing extends Fences {
-  /** Line of the closing fence of each block, by the line of its opening one. */
-  closers: Map<number, number>;
-}
-
-export interface Fences {
-  /** The code blocks that are certain; lines from `doubt` on are 0. */
-  blocks: Blocks;
-  /** First line that a stray fence puts in doubt, up to the end; the line count if none does. */
-  doubt: number;
-  /**
-   * The fence that shows the pairs are shifted: one that is never closed, or
-   * opens or closes a block where it cannot. The line count if none does.
-   */
-  cause: number;
-  /** Line of the fence that the fence at `doubt` pairs with, if any. */
-  partner?: number | undefined;
-}
-
-/**
- * The one classification of quoted lines, for the file, its sections and its
- * variants. Fences from `splitAt` on do not put the lines before it in doubt.
- */
-export function fencedLines(lines: string[], splitAt = 0): Fences {
-  const before = pairFences(lines.slice(0, splitAt));
-  const after = pairFences(lines, splitAt);
-  const { doubt, cause, closers } = before.doubt < splitAt ? before : after;
-  const blocks = before.blocks.concat(after.blocks.slice(splitAt)).fill(0, doubt);
-  return { blocks, doubt, cause, partner: closers.get(doubt) };
-}
-
-/**
- * The ways to read the lines in doubt: as plain text, all quoted, or with the
- * fences paired from the first or the second one on. What all of them agree on
- * is certain.
- */
-export function possibleBlocks(lines: string[], { blocks, doubt }: Fences): Blocks[] {
-  if (doubt === lines.length) return [blocks];
-  const certain = blocks.slice(0, doubt);
-  return [
-    blocks,
-    certain.concat(new Array<number>(lines.length - doubt).fill(doubt + 1)),
-    ...[doubt, doubt + 1].map((from) =>
-      certain.concat(pairFences(lines, from).blocks.slice(doubt))
-    ),
-  ];
+  if (open) misfits.add(open.at);
+  // One ``` block that holds an unclosed `~~~` is an example. With another odd
+  // block, a stray ``` may have swallowed the start of a `~~~` quote.
+  if (swallowing !== undefined && odd > 1) misfits.add(swallowing);
+  // Either sign alone is a normal example; both together may be shifted pairs.
+  if (gapped.size > 0) for (const at of longClosers) misfits.add(at);
+  return { blocks, unclosed: open?.at, misfits, longClosers, gapped };
 }
 
 /** True for a real calendar date-time in the import endpoint's strict format. */
@@ -247,7 +221,7 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
   const time = meta.time;
   if (!time) {
     throw new Error(
-      `${label}: time is required (to quote the heading in a note, put it in a fenced code block)`
+      `${label}: time is required (to quote the heading in a note, put it in a ~~~ block)`
     );
   }
   if (!isFullTimestamp(time)) {
@@ -280,7 +254,10 @@ function parseEntry(action: TimelineAction, lines: string[], position: number): 
  * Parses the body of a `## Timeline` section: `### <action>` entries, each
  * with leading `key: value` metadata and free markdown note text.
  */
-export function parseTimeline(content: string, fenced?: Blocks): TimelineEntry[] {
+export function parseTimeline(
+  content: string,
+  fenced: Blocks = pairFences(content.split('\n')).blocks
+): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let current: { action: TimelineAction; lines: string[] } | undefined;
   const flush = () => {
@@ -288,7 +265,6 @@ export function parseTimeline(content: string, fenced?: Blocks): TimelineEntry[]
   };
 
   const lines = content.split('\n');
-  fenced ??= fencedLines(lines).blocks;
   for (const [index, line] of lines.entries()) {
     const action = fenced[index] ? undefined : actionOf(line);
     // Inside an entry, an action-named heading with no metadata is a heading
@@ -332,9 +308,15 @@ export function startsEntry(lines: string[], index: number): boolean {
 
 /**
  * True when the code fence at `lines[index]` separates an entry's heading or
- * metadata from (more) metadata, which would then be read as note text.
+ * metadata from (more) metadata, which would then be read as note text. When
+ * all fences pair up, that is a quoted example instead.
  */
-export function splitsEntry(lines: string[], index: number): boolean {
+export function splitsEntry(
+  lines: string[],
+  { misfits, longClosers, gapped }: Fences,
+  index: number
+): boolean {
+  if (misfits.size + longClosers.size + gapped.size === 0) return false;
   if (!FENCE_OPEN.test(lines[index]!) || metadataAt(lines, index + 1).size === 0) return false;
   if (index > 0 && metadataOf(lines[index - 1]!)) return true;
   let previous = index - 1;
@@ -350,7 +332,7 @@ export function splitsEntry(lines: string[], index: number): boolean {
  */
 export function looksLikeTimeline(
   lines: string[],
-  blocks: Blocks,
+  fences: Fences,
   from: number,
   to: number
 ): boolean {
@@ -359,7 +341,8 @@ export function looksLikeTimeline(
   // A fence before the first entry is an error in parseTimeline.
   if (first === to || !(FENCE_OPEN.test(lines[first]!) || actionOf(lines[first]!))) return false;
   for (let i = first; i < to; i++) {
-    if (!blocks[i] && (startsEntry(lines, i) || splitsEntry(lines, i))) return true;
+    if (!fences.blocks[i] && startsEntry(lines, i)) return true;
+    if (splitsEntry(lines, fences, i)) return true;
   }
   return false;
 }
@@ -378,7 +361,12 @@ export function startsTimedEntry(lines: string[], index: number): boolean {
 }
 
 /** True when a recognisable timeline entry starts in `lines[from, to)`, outside code blocks. */
-export function hasTimedEntry(lines: string[], blocks: Blocks, from: number, to: number): boolean {
+export function hasTimedEntry(
+  lines: string[],
+  { blocks }: Pick<Fences, 'blocks'>,
+  from: number,
+  to: number
+): boolean {
   for (let i = from; i < to; i++) if (!blocks[i] && startsTimedEntry(lines, i)) return true;
   return false;
 }
@@ -390,11 +378,11 @@ export function hasTimedEntry(lines: string[], blocks: Blocks, from: number, to:
  */
 export function isReplacedTimeline(
   lines: string[],
-  blocks: Blocks,
+  { blocks }: Fences,
   from: number,
   to: number
 ): boolean {
-  const isTimeline = hasTimedEntry(lines, blocks, from, to);
+  const isTimeline = hasTimedEntry(lines, { blocks }, from, to);
   let isFirst = true;
   for (let i = from; i < to; i++) {
     if (blocks[i] || lines[i]!.trim() === '') continue;
@@ -431,9 +419,10 @@ export function timelineSectionWarnings(
   const warnings: string[] = [];
   for (const entry of entries) {
     const lines = (entry.note ?? '').split('\n');
-    const fenced = fencedLines(lines).blocks;
+    const { blocks, misfits } = pairFences(lines);
     for (const [index, line] of lines.entries()) {
-      if (fenced[index]) continue;
+      // With a stray fence, a section may only look quoted.
+      if (blocks[index] && misfits.size === 0) continue;
       const title = sectionTitle(line);
       if (title && titles.has(title.toLowerCase())) {
         warnings.push(

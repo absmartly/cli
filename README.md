@@ -1586,11 +1586,26 @@ Import records historical lifecycle actions and comments without replaying them.
 
 Only `experiments import` reads `## Timeline`. `create`, `update`, `restart` and `clone` ignore it with a warning, so it can hold relative times such as `start_date - 8d`, and other sections may follow it. `## Variants`, `## Audience` and custom-field sections after it are still read. Other text after it may be part of a note, so its `key: value` settings, such as `name`, are ignored with a warning that names the section, as is a custom field that looks like a timeline entry. The rest of this section is about import.
 
-`## Timeline` must be the last section of the template: it runs to the end of the file, so notes can hold their own `## ` headings. A `## Variants` or `## Audience` after it is an error, and nothing is sent; move it above the timeline, or put it in a code block if it is part of a note. Other known or custom section headings stay in the note, with a warning. When an unclosed or nested code fence makes it unclear whether such a heading or a timeline entry is quoted, that is an error too. To quote text that itself contains a code fence, use a longer fence or `~~~`.
+`## Timeline` must be the last section of the template: it runs to the end of the file, so notes can hold their own `## ` headings. A `## Variants` or `## Audience` after it is an error, and nothing is sent; move it above the timeline, or put it in a `~~~` block if it is part of a note. Other known or custom section headings stay in the note, with a warning.
 
-A heading inside a closed code fence is quoted text everywhere: it never starts a section, even if the file has no real section of that title. A closing fence may be longer than its opening one. When a stray or unclosed fence makes it unclear whether a `## Variants` or `## Audience` heading, a variant or a timeline entry is quoted, that is an error; a stray fence that leaves none of these in doubt is not.
+To quote part of a template, put it in a `~~~` block:
 
-Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is anything in a fenced code block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections. The other commands also read a Timeline section as custom fields when none of its entries has a `time:` that is a date-time or relative to a date such as `start_date`. Use full ISO 8601 date-times with `Z` or an explicit offset:
+````markdown
+## Description
+
+### Notes
+
+~~~
+## Variants
+
+### variant_0
+name: Sample
+~~~
+````
+
+This holds for every command that reads a template. Template headings are the known sections (`## Variants`, `## Audience`, `## Timeline`, `## Description`, `## Basic Info`, `## Runtime`, `## Traffic`, `## Unit & Application`, `## Metrics`, `## Custom Fields`), `### variant_N` and, in a file with a `## Timeline`, the action headings such as `### stop`. Nothing in a `~~~` block with one of these is used, settings such as `name:` included. In a ``` block of any length they are an error, since a stray ``` could hide a real section. Blocks without template headings, such as config, JSON or shell, can use either fence; use a longer outer fence around shorter ones. An unclosed fence, a `~~~` block closed by a longer fence, or one with another `~~~` opener inside is an error when it may hide or expose a heading or a setting. An export writes a quoted template heading in a `~~~` block and closes an open code block; text it cannot write that way is an error that names the field.
+
+Every entry needs a `time:`. An action heading with other metadata but no `time:` is an error, and nothing is sent. The first action heading always starts an entry; a later one with no metadata after it is comment text, as is one in a `~~~` block or indented as code (four spaces or a tab). A `## Timeline` section with no timeline metadata at all, such as a custom section with a `### Start` field, is read as custom fields and may be followed by other sections. The other commands also read a Timeline section as custom fields when none of its entries has a `time:` that is a date-time or relative to a date such as `start_date`. Use full ISO 8601 date-times with `Z` or an explicit offset:
 
 ```markdown
 ---
